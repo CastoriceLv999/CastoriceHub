@@ -540,7 +540,7 @@ def agent_router(
                            conversation_id=conversation_id, team=group, coordination=coordination,
                            cloud_preview=cloud_preview, cloud_guard=cloud_guard, code_info=code_info,
                            access_notice=notice.public() if notice else None, direct_app=direct_app,
-                           launch_tool=launch_tool, launch_review=app_policy.popup if direct_app else None,
+                           launch_tool=launch_tool, launch_review=app_policy.popup if app_policy else None,
                            browser_owner=app_policy.pairing_id if app_policy else 'native',
                            skills=skills, router=router, app_guard=app_policy.current if app_policy else None,
                            schedule=schedule, inference_model=route.get('model', ''),

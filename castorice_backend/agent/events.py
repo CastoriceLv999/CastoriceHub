@@ -67,6 +67,9 @@ class StepProgress(_Event):
     """From 0 to 1 when the tool knows it."""
     detail: str = ''
     review_at: Literal['hub'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    review_surface: Literal['chat'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    review_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    review_height_dip: int | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class StepEnd(_Event):

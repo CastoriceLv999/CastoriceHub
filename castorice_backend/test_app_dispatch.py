@@ -127,13 +127,206 @@ class DispatchTests(unittest.TestCase):
         self.assertFalse(any(e['type']=='approval.required' for e in events))
         return events
 
+    def chat_setup(self):
+        import threading
+
+        self.dialog = Mock(return_value=('deny', None))
+        self.reviewer = self.enable_popup(self.dialog)
+        self.reviewer.same_peer = AsyncMock(return_value=True)
+        self.release_card = threading.Event()
+        self.ready_card = threading.Event()
+
+        def render(slot):
+            self.slot = slot
+            self.ready_card.set()
+            for _ in range(500):
+                if slot.stop.is_set():
+                    return None
+                if self.release_card.wait(0.01):
+                    epoch, _ = slot.snapshot()
+                    slot.report(epoch, 'visible', slot.height)
+                    if slot.committed is None:
+                        slot.commit(epoch, self.choice)
+                    return slot.committed
+            return None
+
+        self.reviewer.render_chat = render
+
+    def chat_turn(self, auth, choice, verify=None):
+        self.release_card.clear()
+        self.ready_card.clear()
+        self.choice = choice
+        body = dict(self.auto_request(auth), review_surface='chat', owner_window=311)
+        seen = []
+        url = None
+        with self.client.stream('POST', hp.ROOT + '/turns', headers=auth, json=body) as response:
+            response.raise_for_status()
+            for event in stream(response):
+                seen.append(event)
+                self.assertNotEqual(event['type'], 'approval.required')
+                if event.get('review_surface') != 'chat':
+                    continue
+                self.assertIsNone(url)
+                self.assertTrue(self.ready_card.wait(2))
+                self.assertEqual((event['type'], event['review_at']), ('step.progress', 'hub'))
+                self.assertNotIn('approval_id', event)
+                self.assertNotIn('Genshin.exe', str(event))
+                self.assertEqual(event['review_height_dip'], self.slot.height)
+                url = hp.ROOT + '/turns/' + body['request_id'] + '/reviews/' + event['review_ref'] + '/layout'
+                layout = dict(
+                    seq=1,
+                    step_id=event['step_id'],
+                    visible=True,
+                    scale=1.25,
+                    slot=dict(x=1, y=1, width=500, height=500),
+                    viewport=dict(x=0, y=0, width=600, height=600),
+                )
+                if verify:
+                    verify(body, url, layout)
+                if choice:
+                    self.client.post(url, headers=auth, json=layout).raise_for_status()
+                    self.release_card.set()
+        self.dialog.assert_not_called()
+        if url:
+            self.assertTrue(self.slot.stop.wait(2))
+            self.assertEqual(self.client.post(url, headers=auth, json=layout).status_code, 409)
+        self.assertEqual(bool(url), choice is not False, seen)
+        return seen
+
+    def test_chat_review_permissions_and_revoke(self):
+        self.chat_setup()
+        with self.server() as client:
+            link, auth = self.pair('castorice-md', 'launch_app', 'allow_common_defaults')
+            self.assertEqual(self.caps(auth)['dispatch']['chat_review'], 1)
+            self.chat_turn(auth, ('once', None))
+            self.assertFalse(self.reviewer.saved.records)
+            old = self.slot.ref
+            self.chat_turn(auth, ('always', None))
+            self.assertNotEqual(old, self.slot.ref)
+            (saved,) = client.get(hp.CLIENTS + '/reviews', headers=self.ui).json()['remembered_apps']
+            self.chat_turn(auth, False)
+            self.assertEqual(len(self.sent), 3)
+            forget = hp.CLIENTS + '/' + link.pairing_id + '/launches/' + saved['id'] + '/revoke'
+            client.post(forget, headers=self.ui).raise_for_status()
+            events = self.chat_turn(auth, ('deny', None))
+            self.assertEqual(len(self.sent), 3)
+            self.assertIn('declined', str(events))
+            self.assertFalse(self.fake.requests)
+
+    def test_chat_review_binding(self):
+        self.chat_setup()
+        with self.server() as client:
+            _, auth = self.pair('castorice-md')
+            _, other = self.pair('other-app')
+            body = dict(self.auto_request(auth), review_surface='chat')
+            self.assertEqual(client.post(md.TURNS, headers=auth, json=body).status_code, 409)
+
+            def verify(body, url, layout):
+                def status(headers=auth, **opts):
+                    return client.post(url, headers=headers, json=dict(layout, **opts)).status_code
+
+                self.assertEqual(status(other), 409)
+                self.assertEqual(status(approved=True), 422)
+                self.assertEqual(status(step_id='wrong'), 409)
+                self.reviewer.same_peer.return_value = False
+                self.assertEqual(status(), 403)
+                self.reviewer.same_peer.return_value = True
+                self.assertEqual(status(visible=False), 200)
+                self.assertEqual(status(), 409)
+                layout['seq'] = 2
+
+            self.chat_turn(auth, ('once', None), verify)
+            self.assertEqual(len(self.sent), 1)
+            self.assertEqual(self.caps(auth)['tools'], [])
+            self.assertFalse(self.reviewer.saved.records)
+
+    def test_chat_web_first_and_multiple_targets(self):
+        self.chat_setup()
+        with self.server() as client:
+            _, auth = self.pair('castorice-md', 'launch_app', 'allow_common_defaults')
+
+            def verify(body, url, layout):
+                (row,) = client.get(hp.CLIENTS + '/reviews', headers=self.ui).json()['reviews']
+                endpoint = hp.CLIENTS + '/reviews/' + row['request_id'] + '/' + row['approval_id']
+                self.assertNotIn(row['approval_id'], url)
+                client.post(endpoint, headers=self.ui, json={'approved': True}).raise_for_status()
+                self.assertTrue(self.slot.stop.wait(2))
+                self.assertEqual(
+                    client.post(endpoint, headers=self.ui, json={'approved': True}).status_code, 409
+                )
+
+            self.chat_turn(auth, None, verify)
+            self.assertEqual(len(self.sent), 1)
+            self.app('Other.exe')
+            self.apps[1] = replace(self.apps[1], name='云·原神')
+            self.chat_turn(auth, ('once', 1))
+            self.assertFalse(self.slot.remember)
+            self.assertEqual(len(self.sent), 2)
+            self.assertEqual(self.sent[-1].location, self.slot.targets[1][1])
+
+    def test_chat_cancel_disconnect_revoke(self):
+        self.chat_setup()
+        with self.server() as client:
+            link, auth = self.pair('castorice-md', 'launch_app', 'allow_common_defaults')
+            for reason in ('cancel', 'disconnect', 'revoke'):
+                self.ready_card.clear()
+                body = dict(self.auto_request(auth), review_surface='chat', owner_window=311)
+                with client.stream('POST', md.TURNS, headers=auth, json=body) as response:
+                    events = stream(response)
+                    next(e for e in events if e.get('review_surface') == 'chat')
+                    self.assertTrue(self.ready_card.wait(3))
+                    if reason == 'revoke':
+                        self.revoke(link).raise_for_status()
+                    if reason == 'cancel':
+                        client.post(
+                            hp.ROOT + '/turns/' + body['request_id'] + '/cancel', headers=auth, json={}
+                        ).raise_for_status()
+                    if reason != 'disconnect':
+                        self.assertEqual(list(events)[-1]['status'], 'cancelled')
+                self.assertTrue(self.slot.stop.wait(3))
+                self.assertFalse(self.slot.commit(self.slot.epoch, ('always', None)))
+            self.assertFalse(self.sent)
+            self.dialog.assert_not_called()
+            self.assertFalse(self.reviewer.saved.records)
+
+    def test_chat_render_failure_never_falls_back_or_executes(self):
+        self.chat_setup()
+        with self.server():
+            _, auth = self.pair('castorice-md', 'launch_app', 'allow_common_defaults')
+            self.reviewer.render_chat = Mock(side_effect=OSError('test renderer unavailable'))
+            events = self.popup_turn(auth, review_surface='chat', owner_window=311)
+            self.assertIn('审批卡未能显示', str(events))
+            self.assertIn('declined', str(events))
+            self.assertFalse(self.sent)
+            self.dialog.assert_not_called()
+
+    def test_chat_native_commit_wins_during_close(self):
+        self.chat_setup()
+        with self.server() as client:
+            _, auth = self.pair('castorice-md', 'launch_app', 'allow_common_defaults')
+
+            def verify(body, url, layout):
+                client.post(url, headers=auth, json=layout).raise_for_status()
+                self.slot.report(self.slot.epoch, 'visible', self.slot.height)
+                self.assertTrue(self.slot.commit(self.slot.epoch, ('deny', None)))
+                (row,) = client.get(hp.CLIENTS + '/reviews', headers=self.ui).json()['reviews']
+                endpoint = hp.CLIENTS + '/reviews/' + row['request_id'] + '/' + row['approval_id']
+                self.assertEqual(
+                    client.post(endpoint, headers=self.ui, json={'approved': True}).status_code, 409
+                )
+                self.release_card.set()
+
+            self.choice = ('deny', None)
+            self.chat_turn(auth, None, verify)
+            self.assertFalse(self.sent)
+
     def test_popup_target_memory_and_revoke(self):
-        choices = Mock(side_effect=[('always',None),('deny',None)])
+        choices = Mock(side_effect=[('always', None), ('deny', None)])
         manager = self.enable_popup(choices)
         with self.server() as client:
-            link, auth = self.pair('castorice-md','launch_app','allow_common_defaults')
-            self.assertEqual(self.caps(auth)['dispatch']['native_review'],1)
-            events = self.popup_turn(auth,owner_window=311)
+            link, auth = self.pair('castorice-md', 'launch_app', 'allow_common_defaults')
+            self.assertEqual(self.caps(auth)['dispatch']['native_review'], 1)
+            events = self.popup_turn(auth, owner_window=311)
             self.assertEqual(len(self.sent),1,events)
             self.assertEqual(self.locate.call_args.args[2],311)
             card=choices.call_args.args[1]

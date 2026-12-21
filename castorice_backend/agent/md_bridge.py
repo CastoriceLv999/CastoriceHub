@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+from contextlib import nullcontext
 import json
 import re
 import sqlite3
@@ -31,6 +32,7 @@ from .app_dispatch import AppDecision, AppPolicy, approval_rows, app_catalog, ch
 from . import host_tools
 from .pairing import Pairings
 from . import common_access as common
+from .chat_review import Layout, Slot
 from .team_profiles import mount_profiles
 from .team_feed import PROTOCOL as TEAM_PROTOCOL, Timeline, mount_team
 from .service import Service, PROTOCOL as SERVICE_PROTOCOL
@@ -68,8 +70,17 @@ class Running:
     reviews: dict = field(default_factory=dict)
     client_approvals: set[str] = field(default_factory=set)
     dialogs: dict[str, asyncio.Task] = field(default_factory=dict)
+    cards: dict[str, Slot] = field(default_factory=dict)
+    card_errors: set[str] = field(default_factory=set)
+
+    def drop_card(self, aid):
+        card = self.cards.pop(aid,None)
+        if card:
+            card.stop.set()
 
     def dismiss(self):
+        for aid in list(self.cards):
+            self.drop_card(aid)
         for task in self.dialogs.values():
             task.cancel()
         self.dialogs.clear()
@@ -137,6 +148,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 job.timeline.changed.set()
                 if job.channel:
                     job.channel.close()
+                job.dismiss()
                 job.turn.cancel()
         if service.native_reviews:
             service.native_reviews.saved.prune(grant_rows())
@@ -181,6 +193,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             extra['dispatch'] = AppPolicy.describe(current, route, tools)
             if service.native_reviews:
                 extra['dispatch']['native_review'] = 1
+                extra['dispatch']['chat_review'] = 1
             for name, row in details.items():
                 if hub_review(name):
                     row.update(confirmation='each', review_at='hub')
@@ -275,12 +288,20 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             job.turn.cancel()
             raise host_conflict('review_inactive')
         try:
-            decision = job.turn.decide(approval_id, body.approved, target_index=body.target_index)
+            card = job.cards.get(approval_id)
+            # Serialize the web decision with native mouse-up, including the fade-out.
+            with card.lock if card else nullcontext():
+                if card and (card.committed is not None or card.stop.is_set()):
+                    raise host_conflict('review_inactive')
+                decision = job.turn.decide(approval_id, body.approved, target_index=body.target_index)
+                if card and decision is not None:
+                    card.stop.set()
         except ValueError:
             raise HTTPException(422, '请选择当前审批卡中的一个目标') from None
         if decision is None:
             raise host_conflict('review_inactive')
         job.reviews.pop(approval_id, None)
+        job.drop_card(approval_id)
         if task := job.dialogs.pop(approval_id, None):
             task.cancel()
         log.approval_decided(job.turn.message_id, approval_id, body.approved)
@@ -375,6 +396,29 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         return JSONResponse({'request_id': request_id, 'message': message,
                              'tasks': log.message_tasks(row['message_id'])}, headers=HEADERS)
 
+    @router.post('/api/v1/host/turns/{request_id}/reviews/{ref}/layout')
+    async def place_card(request: Request, request_id: str, ref: str):
+        # A ref locates a pending surface. It is never a decision credential.
+        state = authorize(request)
+        if 'pairing_id' not in state.keys() or not service.native_reviews:
+            raise HTTPException(403,'Independent application pairing required')
+        layout = await read_body(request, Layout)
+        job = active.get(request_id)
+        if (not job or not job.policy or not job.policy.popup or job.generation!=state['generation']
+                or job.policy.pairing_id!=state['pairing_id'] or not job.policy.current()):
+            raise host_conflict('review_inactive')
+        slot = next((s for s in job.cards.values() if s.ref==ref),None)
+        if not slot or slot.step!=layout.step_id:
+            raise host_conflict('review_inactive')
+        if not await service.native_reviews.same_peer(request,slot.window):
+            raise HTTPException(403,{'code':'review_peer_mismatch'})
+        if active.get(request_id) is not job or not job.policy.current():
+            raise host_conflict('review_inactive')
+        response = slot.update(layout)
+        if response is None:
+            raise host_conflict('review_layout_stale')
+        return JSONResponse(response,headers=HEADERS)
+
     @router.post('/api/v1/host/turns/{request_id}/cancel')
     @router.post('/api/v1/md/turns/{request_id}/cancel')
     async def cancel(request: Request, request_id: str) -> dict[str, bool]:
@@ -382,6 +426,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if job := active.get(request_id):
             if job.channel:
                 job.channel.close()
+            job.dismiss()
             job.turn.cancel()
         return {'ok': True, 'active': bool(job)}
 
@@ -457,6 +502,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
+        if not body.review_surface:
+            excluded.add('review_surface')
+        elif chat or 'pairing_id' not in state.keys() or not service.native_reviews:
+            raise HTTPException(403,{'code':'chat_review_unavailable'})
         if not body.owner_window:
             excluded.add('owner_window')
         fingerprint = digest([namespace, body.model_dump(exclude=excluded), chat.model if chat else None])
@@ -484,8 +533,12 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 return all(latest.get(k) == snapshot.get(k) for k in (
                     'provider', 'model', 'base_url', 'mode', 'offline', 'routing', 'review'))
             popup = None
-            if service.native_reviews and (body.dispatch == 'auto' or any(hub_review(n) for n in selected)):
+            if service.native_reviews and (body.review_surface or body.dispatch == 'auto' or any(hub_review(n) for n in selected)):
                 popup = await service.native_reviews.bind(request, body.owner_window, state, authorized)
+            if body.review_surface:
+                if not body.owner_window or not popup or not popup.live():
+                    raise host_conflict('chat_review_window_unavailable')
+                popup.chat = True
             auto = body.dispatch == 'auto'
             grants = set(json.loads(state['tools']))
             notice, direct = None, ''
@@ -570,7 +623,13 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             # Web review and native dialog race for the same single-use approval.
             aid = event.approval_id
             try:
-                choice = await policy.popup.ask(event)
+                slot = job.cards.get(aid)
+                if slot:
+                    choice = await policy.popup.chat_choice(slot)
+                    if slot.failure:
+                        job.card_errors.add(event.step_id)
+                else:
+                    choice = await policy.popup.ask(event)
                 if not choice or active.get(key) is not job or job.reviews.get(aid) is not event:
                     return
                 if not policy.current():
@@ -590,6 +649,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                     job.turn.decide(aid, False)
                     job.reviews.pop(aid, None)
             finally:
+                job.drop_card(aid)
                 job.dialogs.pop(aid, None)
 
         async def stream() -> AsyncIterator[str]:
@@ -598,6 +658,20 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 if event.type == 'approval.required' and policy and hub_review(event.tool):
                     # The application gets progress, never the approval ID or target choices.
                     job.reviews[event.approval_id] = event
+                    if policy.popup and policy.popup.chat and event.tool == 'launch_app':
+                        slot = policy.popup.card(event)
+                        if not slot:
+                            job.card_errors.add(event.step_id)
+                            job.turn.decide(event.approval_id, False)
+                            job.reviews.pop(event.approval_id,None)
+                            continue
+                        job.cards[event.approval_id] = slot
+                        job.dialogs[event.approval_id] = asyncio.create_task(prompt_owner(event))
+                        yield encode_sse(StepProgress(
+                            step_id=event.step_id,review_at='hub',review_surface='chat',review_ref=slot.ref,
+                            review_height_dip=slot.height, detail='请在本条消息中确认启动目标。' if body.lang=='zh-CN'
+                            else 'Review the launch target in this message.'))
+                        continue
                     if policy.popup:
                         job.dialogs[event.approval_id] = asyncio.create_task(prompt_owner(event))
                     if policy.popup and event.tool in ('launch_app','search_apps','open_url','open_folder',
@@ -609,10 +683,16 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                else 'Review this action in Castorice Agent → Application access')
                     yield encode_sse(StepProgress(step_id=event.step_id, review_at='hub', detail=msg))
                     continue
+                if event.type == 'step.end' and event.step_id in job.card_errors:
+                    job.card_errors.discard(event.step_id)
+                    yield encode_sse(StepProgress(step_id=event.step_id, detail=(
+                        '审批卡未能显示，已拒绝启动。请回到聊天中的审批区，检查窗口后重新发起。'
+                        if body.lang=='zh-CN' else 'Review card unavailable. Launch denied. Return to the chat and retry.')))
                 if event.type == 'step.end' and job.reviews:
                     for aid, review in list(job.reviews.items()):
                         if review.step_id == event.step_id:
                             job.reviews.pop(aid, None)
+                            job.drop_card(aid)
                             if task := job.dialogs.pop(aid, None):
                                 task.cancel()
                 if event.type == 'approval.required' and policy:

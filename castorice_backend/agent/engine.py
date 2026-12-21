@@ -381,6 +381,8 @@ class Turn:
         self._tool_state: dict[str, Any] = {}
         self._browser_owner = browser_owner
         self._app_guard = app_guard
+        if app_guard and launch_review is not None and getattr(launch_review, 'chat', False):
+            self._tool_state['chat.presenter'] = launch_review
         if launch_review is not None and direct_app and app_guard:
             self._tool_state['paired.launch'] = launch_review
         self._cloud_results = cloud_results

@@ -44,6 +44,7 @@ A public checkout builds **Lite** with initials. **Full** uses the same code and
 
 - [Windows application launch receipts](docs/native-review.md#启动结果)
 
+- [In-chat launch approval preview and MD integration](docs/chat-review.md)
 - [Native confirmations for paired desktop applications](docs/native-review.md)
 
 - [Common permissions, automatic selection and MD integration](docs/common-permissions.md)

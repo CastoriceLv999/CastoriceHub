@@ -10,8 +10,10 @@ from pathlib import Path
 import secrets
 import tempfile
 import threading
+import weakref
 
 from . import windows_review
+from .chat_review import Slot
 from .desktop import _direct_request
 from .md_protocol import digest
 
@@ -130,6 +132,32 @@ class Review:
         self.persist = False
         self.provisional = False
         self.native_approved = False
+        self.chat = False
+        self.targets = {}
+
+    def card(self, event):
+        options = self.targets.pop(event.step_id, ())
+        if not options or len(options) != (len(event.targets) if event.targets else 1):
+            return None
+        return Slot(event.step_id, self.window, options, f'请求方  {self.client}   ·   配对 {self.short_id}',
+                    bool(self.remember_key and 'always' in (event.choices or ())),self.provisional)
+
+    async def chat_choice(self, slot):
+        try:
+            # A hidden card must not block unrelated applications.
+            lock = self.manager.chat_locks.setdefault(self.window.hwnd, asyncio.Lock())
+            async with lock:
+                if not self.current() or slot.stop.is_set():
+                    return ('deny',None)
+                result = await asyncio.to_thread(self.manager.render_chat,slot)
+                if not result or result != slot.committed or not self.live():
+                    return ('deny',None)
+                return result
+        except Exception:
+            slot.failure='unavailable'
+            return ('deny',None)
+        finally:
+            slot.stop.set()
 
     def live(self):
         return self.current() and self.window.current()
@@ -194,6 +222,20 @@ class NativeReviews:
         self.saved = LaunchApprovals(directory)
         self.locate, self.show = locate, show
         self.lock = asyncio.Lock()
+        self.chat_locks = weakref.WeakValueDictionary()
+
+    @staticmethod
+    def render_chat(slot):
+        from .chat_window import Surface
+        return Surface(slot).run()
+
+    async def same_peer(self, request, window):
+        peer, server = request.client, request.scope.get('server')
+        if (not peer or not server or server[0]!='127.0.0.1' or peer.host!='127.0.0.1'
+                or 'origin' in request.headers or 'sec-fetch-site' in request.headers):
+            return False
+        pid = await asyncio.to_thread(windows_review.peer_pid, peer.port, server[1])
+        return bool(pid and pid==window.pid and server[1]==window.server_port)
 
     async def bind(self, request, hint, row, current):
         peer, server = request.client, request.scope.get('server')

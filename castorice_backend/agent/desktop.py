@@ -230,6 +230,9 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
         if seen.intersection(keys):
             return {'status': 'duplicate'}
         seen.update(keys)
+        chat = context.turn_state.get('chat.presenter')
+        if chat and not folder:
+            chat.targets[context.call_id] = tuple((t.name,t.location) for t in items)
         persistent = grant if not context.turn_state.get('paired.application') else None
         choices = ('always', 'once') if persistent else ('once',)
         automatic = False
