@@ -12,6 +12,7 @@ from typing import Callable, Literal
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
+from .video_session import Player
 from .md_protocol import Binding, Digest, Identifier, RequestID, StrictBody, digest
 from .tools import ToolDeclined, ToolError
 from .text import text
@@ -35,6 +36,7 @@ class Offer(StrictBody):
     session_id: Identifier
     capabilities: list[Identifier] = Field(max_length=32)
     browser: Literal['none', 'visible', 'background'] = 'none'
+    player: Player | None = None
 
     @model_validator(mode='after')
     def unique(self):

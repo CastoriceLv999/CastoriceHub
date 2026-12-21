@@ -5,7 +5,7 @@ import asyncio
 import re
 from urllib.parse import urlencode, urlsplit
 
-from .browser_intent import goal, search_phrase, candidates
+from .browser_intent import Goal, goal, search_phrase, candidates
 from .browser_session import PAGE, MEDIA, result
 from .mcp_bridge import BridgeError, public_url
 from .tools import ToolDeclined, ToolError, Source
@@ -50,6 +50,14 @@ def _ref(snapshot, g):
 
 async def run_browser(hub, ctx):
     g = goal(ctx.user_prompt)
+    destination = ctx.turn_state.pop('browser.verified_url', None)
+    if destination:
+        from .bilibili import checked_destination, wants_navigation
+        if not wants_navigation(ctx.user_prompt) or not (
+                ctx.turn_state.get('bili.verified') or ctx.turn_state.get('bili.destinations')):
+            raise BridgeError('url')
+        url = checked_destination(ctx, destination)
+        g = Goal('play' if public_url(url).host == 'www.bilibili.com' else 'open', url=url)
     if not g:
         raise ToolError('请明确指定搜索词、播放目标或网页操作。')
     window = hub.visible
@@ -127,7 +135,9 @@ async def run_browser(hub, ctx):
             if not candidates(g.query, [{'url':page['url'], 'title':page.get('title','')}]):
                 return {'state':'opened'}
         elif g.url:
-            await review(('打开并尝试播放，检查视频进度' if g.action == 'play' else '打开网页') + '\n' + g.url)
+            action = '打开并尝试播放，检查视频进度' if g.action == 'play' else '打开网页'
+            title = state.get('host.title') if destination else ''
+            await review('\n'.join(filter(None, (action, title, g.url))))
             page = await navigate(g.url)
         else:
             if window.owner != who or not window.last_url or not window.active:

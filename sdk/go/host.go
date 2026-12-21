@@ -18,6 +18,7 @@ type Scope struct {
 	Revision int64
 }
 type Host struct {
+	Player   *VideoPlayer
 	Browser  string
 	Current  func() Scope
 	Handlers map[string]func(context.Context, Scope, json.RawMessage) (any, error)
@@ -43,6 +44,9 @@ func (c *Client) Negotiate(ctx context.Context, t *Turn, h Host) error {
 		browser = "none"
 	}
 	body := map[string]any{"versions": []int{1}, "client_id": c.client, "instance_id": c.instance, "request_id": t.ID, "route_id": t.Route, "space_id": t.Space, "session_id": t.Session, "scope_id": scope.ID, "revision": scope.Revision, "browser": browser, "capabilities": names}
+	if h.Player != nil {
+		body["player"] = h.Player
+	}
 	var data struct {
 		Version  int
 		Request  string `json:"request_id"`

@@ -32,6 +32,9 @@ def goal(prompt: str) -> Goal | None:
                 '播放视频': 'play', '全屏播放': 'fullscreen', '视频全屏': 'fullscreen',
                 '退出全屏': 'exit_fullscreen', '检查播放状态': 'status', '视频播放状态': 'status',
                 'pause video': 'pause', 'resume video': 'play', 'video status': 'status'}
+    controls.update({'暂停当前视频':'pause', '继续播放视频':'play', '恢复视频播放':'play',
+                     '进入视频全屏':'fullscreen', '退出视频全屏':'exit_fullscreen',
+                     '查询视频播放状态':'status', '检查视频播放状态':'status'})
     if value.lower() in controls:
         return Goal(controls[value.lower()])
     urls = re.findall(r'https://[^\s，。；<>"]+', value, re.I)

@@ -262,7 +262,8 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
         turn = Turn(fake.model(), REQUEST, tools=tools, session_state={'bili.verified': VIDEO})
         with patch('agent.bilibili.lookup', side_effect=ValueError('internal detail')):
             events = await collect(turn, lambda e: turn.decide(e.approval_id, True) if e.type == 'approval.required' else None)
-        self.assertEqual([item.status for item in of(events, 'step.end')], ['failed', 'failed'])
+        self.assertEqual([item.status for item in of(events, 'step.end')], ['failed'])
+        self.assertFalse(fake.requests)  # No second agent step or guessed navigation after failure.
         self.assertEqual([a.tool for a in of(events, 'approval.required')], ['web_search'])
         self.assertNotIn('internal detail', str(events))
         self.open.assert_not_called()

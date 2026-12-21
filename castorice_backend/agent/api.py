@@ -27,6 +27,7 @@ model's tokens cost nothing.
 from __future__ import annotations
 
 import asyncio
+import re
 import json
 import logging
 import mimetypes
@@ -60,6 +61,7 @@ from .team_profiles import Profiles
 from .capabilities import hub_review
 from .mcp_tools import MCPTool
 from .host_tools import bind as bind_host
+from . import video_session as video
 from .host_protocol import Channel
 from .local_code import HostTool, for_language, requested_language, standalone_program
 from . import hybrid, planning, team
@@ -297,22 +299,37 @@ def agent_router(
         # window before dispatch, and only from the current grant-filtered snapshot.
         offered = set(channel.agreement.accepted) if channel else set()
         wanted = browser_goal(prompt)
-        declared = wanted and (
+        player = channel.agreement.offer.player if channel else None
+        operation = video.request_key(wanted)
+        native_video = bool(operation in offered and player and (
+            video.handles(player, wanted.url) if wanted.url else video.supports_query(player, wanted.query)))
+        bili = bool(official_account(prompt) or video_query(prompt))
+        host_bili = bili and ('browser.open' in offered or (
+            'video.play' in offered and player and 'bilibili' in player.providers))
+        host_find = video.search_only(wanted) and ('video.search' in offered or (
+            'video.series' in offered and video.is_series(wanted.query)))
+        declared = host_find or host_bili or native_video or wanted and (
             ('browser.open' in offered and wanted.action in ('open', 'watch', 'play') and (wanted.url or wanted.query))
             or ('browser.media' in offered and not wanted.query and not wanted.url)
             or ('browser.interact' in offered and wanted.action in ('click', 'key', 'type')))
         manual_browser = bool(selected_names and 'mcp_browser' in selected_names
                               and set(selected_names) <= {'mcp_browser','mcp_read','mcp_click','mcp_refresh'})
+        # Keep lookup and playback separately scoped. A browser grant alone is not
+        # permission to query Bilibili. The verified URL exists for this turn only.
+        host_latest = bool(official_account(prompt) and 'video.latest' in offered)
+        bili_fallback = (bili and wants_navigation(prompt) and (host_latest or 'web_search' in snapshot.available)
+                         and selected_names is None and not re.search(r'VS\s*Code|默认浏览器', prompt, re.I))
         browser_request = (not compatibility and not group and not explicit and not attachments and not sources
-                           and not route.get('offline') and wanted and not (official_account(prompt) or video_query(prompt))
-                           and (manual_browser or (selected_names is None and automation(prompt)
-                                and (route.get('routing') or {}).get('enabled') is True)))
+                           and not route.get('offline') and (
+                               manual_browser and wanted and not bili or
+                               selected_names is None and (bili_fallback or (not bili and automation(prompt)))
+                               and (route.get('routing') or {}).get('enabled') is True))
         browser_entry = snapshot.entries.get('mcp_browser')
         use_browser = bool(browser_request and not declared and browser_entry
                            and browser_entry.reason in ('', 'runtime_missing')
                            and (manual_browser or automatic or audience == 'native'))
         if use_browser or (declared and manual_browser):
-            selected_names = []
+            selected_names = ['web_search'] if use_browser and bili_fallback and not host_latest else []
         if schedule and local and not schedule['local_tools'] and selected_names is None:
             selected_names = []
         if automatic and requested_language(prompt) and 'run_host_code' not in snapshot.available:
@@ -371,6 +388,9 @@ def agent_router(
             history, attachments, images = [], [], []
         if scoped is not None and any(tool.name not in scoped for tool in tools):
             raise HTTPException(403, '所选工具或其依赖未获授权')
+        if channel and use_browser and host_latest:
+            # Verification is a read operation. Keep it separate from the Hub's visible player.
+            tools = [t for t in bind_host(channel, [], prompt) if t.name == 'host_video_latest']
         if channel and not use_browser:
             if audience not in ('md', 'paired') or compatibility or not planning.validate_local(route):
                 raise HTTPException(403, '宿主工具仅限已配对的本机模型请求')
@@ -403,7 +423,7 @@ def agent_router(
         single_goal = group is not None and len(group[1]) == 1
         cloud_planning = (remote and not attachments and not hybrid.TOOL_TASK.search(prompt)
                           and (not req.tools or single_goal) and not explicit and not channel and not privileged)
-        if (mode and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
+        if (mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
                 and not (official_account(prompt) or video_query(prompt))
                 and not any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools)
                 and (single_goal or allowed is not None or req.tools is None or
@@ -431,7 +451,7 @@ def agent_router(
                 enabled = manual_browser or (route.get('routing') or {}).get('mcp') is True
                 return tuple(i for i in intent_catalog(view, req.lang, auto_mcp=enabled) if i.name == 'mcp_browser')
             recommendation = browser_catalog(snapshot)
-            router = Router(route.get('base_url',''), route.get('model',''), prompt, (), skills, (),
+            router = Router(route.get('base_url',''), route.get('model',''), prompt, tuple(tools), skills, (),
                             (browser_entry.spec,), browser_only=True, current=pinned, recommendations=recommendation,
                             refresh=lambda: browser_catalog(center.resolve(route, audience, grants=scoped)),
                             setup=setup if not app_policy or app_policy.setup or browser_entry.reason == '' else None)

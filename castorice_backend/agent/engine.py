@@ -80,7 +80,8 @@ from providers.ollama_responses import DEFAULT_OLLAMA_URL, OllamaResponsesModel
 
 from . import events as ev
 from . import planning
-from .bilibili import VideoSearch, wants_navigation
+from .bilibili import OfficialSearch, VideoSearch, official_account, wants_navigation
+from . import video_session as video
 from .desktop import close_request
 from .skills import Selection
 from .routing import Router
@@ -478,6 +479,13 @@ class Turn:
                 async with aclosing(self._route_tools(self._router)) as stream:
                     async for event in stream:
                         yield event
+            if (use_router and self._router.browser_only and 'mcp_browser' in self._tools
+                    and not self._steering and not self._direct_reply):
+                # Preserve only the exact, separately authorized Bilibili resolver across setup.
+                for tool in self._router.tools:
+                    if isinstance(tool, (OfficialSearch, VideoSearch)) or (
+                            isinstance(tool, ClientTool) and tool.capability == 'video.latest'):
+                        self._tools[tool.name] = tool
             if (self._coordination and not self._coordination.cloud_lead) or (self._team and self._team[2]):
                 async with aclosing(self._prepare_files(question)) as stream:
                     async for event in stream:
@@ -568,6 +576,14 @@ class Turn:
                 if self._cancel_requested:
                     raise RunCancelled('Capability request cancelled')
                 yield ev.TextDelta(text=self._direct_reply)
+            elif (not self._team and not self._steering and not self._attachments and not self._sources
+                  and (account := official_account(question))
+                  and (isinstance(search, OfficialSearch) or 'host_video_latest' in self._tools
+                       or 'host_browser_open' in self._tools or 'host_video_play' in self._tools)):
+                self._last_request = True
+                async with aclosing(self._official_upload(account, question)) as stream:
+                    async for event in stream:
+                        yield event
             elif ('mcp_browser' in self._tools and not self._team and not self._sources
                   and not self._steering and not self._attachments and browser_goal(question)):
                 self._last_request = True
@@ -772,6 +788,8 @@ class Turn:
     async def _direct_step(self, spec: ToolSpec, arguments: dict) -> AsyncIterator[ev._Event]:
         """Use the same budget, one-time approval, timeout and cancellation as a model tool call."""
         self._check_budget()
+        if isinstance(spec, ClientTool) and spec.capability.startswith('video.'):
+            self._tool_state['video.command'] = (spec.capability, arguments)
         sid = 'direct_' + uuid.uuid4().hex
         for event in self._open_step(sid, spec, spec.name, arguments):
             yield event
@@ -808,13 +826,87 @@ class Turn:
         for event in self._finish(sid, self._steps.pop(sid), rendered):
             yield event
 
+    def _native_player(self, url=''):
+        player = self._tools.get('host_video_play')
+        if isinstance(player, ClientTool) and (not url or video.handles(player.player, url)):
+            return player
+        return None
+
+    async def _video_destination(self, url, *, playable=True, allow_mcp=True, prefix=""):
+        """Choose one destination before emitting an action. Never retry an uncertain delivery."""
+        player = self._native_player(url) if playable else None
+        browser = self._tools.get('host_browser_open')
+        mcp = self._tools.get('mcp_browser') if allow_mcp else None
+        spec = player or browser or mcp or self._tools.get('open_url') or self._tools.get('open_in_app_browser')
+        if not spec:
+            yield ev.TextDelta(text=prefix + text(self._lang, 'bili.no_browser'))
+            return
+        args = {'url':url}
+        if player:
+            args['player_id'] = player.player.id
+        elif spec is mcp:
+            self._tool_state['browser.verified_url'] = url
+            args = {}
+        async with aclosing(self._direct_step(spec, args)) as stream:
+            async for event in stream:
+                yield event
+        if self._cancel_requested:
+            raise RunCancelled('Video request cancelled')
+        if event.status != 'completed' or player or spec is mcp:
+            yield ev.TextDelta(text=prefix + event.summary)
+            return
+        output = event.output or {}
+        if not playable:
+            yield ev.TextDelta(text=prefix + event.summary + '\n' + text(self._lang, 'bili.search_only'))
+        elif output.get('playback') == 'playing':
+            yield ev.TextDelta(text=prefix + event.summary)
+        elif output.get('playback') == 'paused':
+            yield ev.TextDelta(text=prefix + event.summary + (' 视频处于暂停状态。' if self._lang == 'zh-CN' else ' Video is paused.'))
+        else:
+            yield ev.TextDelta(text=prefix + event.summary + '\n' + text(self._lang, 'bili.playback'))
+
+    async def _official_upload(self, account, question):
+        search = self._tools.get('host_video_latest') or self._tools.get('web_search')
+        if not isinstance(search, OfficialSearch) and not (
+                isinstance(search, ClientTool) and search.capability == 'video.latest'):
+            yield ev.TextDelta(text=('请授权中枢的网页搜索或宿主的官方投稿查询。本轮没有打开视频。'
+                                     if self._lang == 'zh-CN' else 'Grant web_search or video.latest to verify the publisher.'))
+            return
+        args = {'query':account} if isinstance(search, OfficialSearch) else {'name':account}
+        async with aclosing(self._direct_step(search, args)) as stream:
+            async for event in stream:
+                yield event
+        if event.status != 'completed':
+            yield ev.TextDelta(text=event.summary)
+            return
+        upload = self._tool_state.get('bili.verified')
+        if not upload:
+            yield ev.TextDelta(text=text(self._lang, 'bili.required'))
+            return
+        label = upload.summary(self._lang)
+        self._tool_state['host.title'] = label
+        label = re.sub(r'([\\\[\]<>*_\x60])', r'\\\1', label)
+        report = label + '\n\n' + upload.url
+        if wants_navigation(question):
+            async with aclosing(self._video_destination(upload.url, prefix=report + '\n\n')) as stream:
+                async for event in stream:
+                    yield event
+        else:
+            yield ev.TextDelta(text=report)
+
     def _host_can_handle(self, goal):
+        if video.search_only(goal):
+            return ('host_video_search' in self._tools or
+                    video.is_series(goal.query) and 'host_video_series' in self._tools)
         if goal.action in ('click', 'type', 'key'):
             name = 'host_browser_interact'
-        elif goal.action == 'watch' or goal.action == 'play' and goal.url:
+        elif goal.action == 'watch' or goal.action in ('play','open') and goal.url:
+            if self._native_player(goal.url) and (goal.action != 'open' or video.provider(goal.url) != 'web'):
+                return True
             name = 'host_browser_open'
-        elif goal.action in ('play', 'pause', 'status', 'fullscreen', 'exit_fullscreen'):
-            name = 'host_browser_media'
+        elif goal.action in video.CONTROL:
+            return ('host_' + video.CONTROL[goal.action].replace('.', '_') in self._tools
+                    or 'host_browser_media' in self._tools)
         else:
             return False
         return isinstance(self._tools.get(name), ClientTool)
@@ -823,21 +915,48 @@ class Turn:
         from .browser_control import summary
         zh = self._lang == 'zh-CN'
         url = goal.url
-        if goal.action == 'watch':
-            search = self._tools.get('host_browser_search') or self._tools.get('web_search')
+        if not url and goal.action in video.CONTROL:
+            capability = video.CONTROL[goal.action]
+            spec = self._tools.get('host_' + capability.replace('.', '_'))
+            if isinstance(spec, ClientTool):
+                args = {'player_id':spec.player.id}
+                if capability == 'video.control':
+                    args['action'] = goal.action
+                elif capability == 'video.fullscreen':
+                    args['enabled'] = goal.action == 'fullscreen'
+                async with aclosing(self._direct_step(spec, args)) as stream:
+                    async for event in stream:
+                        yield event
+                yield ev.TextDelta(text=event.summary)
+                return
+        if goal.action == 'watch' or video.search_only(goal):
+            series = self._tools.get('host_video_series') if video.is_series(goal.query) else None
+            search = (series or self._tools.get('host_video_search') or
+                      self._tools.get('host_browser_search') or self._tools.get('web_search'))
             if not search or search.native:
                 yield ev.TextDelta(text='请授权网页搜索或提供视频链接。' if zh else 'Grant web search or supply a video link.')
                 return
-            async with aclosing(self._direct_step(search, {'query':search_phrase(goal)})) as stream:
+            query = goal.query if search.name.startswith('host_video_') else search_phrase(goal)
+            async with aclosing(self._direct_step(search, {'query':query})) as stream:
                 async for event in stream:
                     yield event
             if event.status != 'completed':
                 yield ev.TextDelta(text=event.summary)
                 return
             rows = self._tool_state.get('host.search') or (event.output or {}).get('sources', [])
-            hits = candidates(goal.query, rows)
+            if goal.action == 'search' and not video.is_series(goal.query):
+                hits = rows[:6]
+            else:
+                hits = candidates(goal.query, rows)
             if not hits:
                 yield ev.TextDelta(text='没有找到标题和编号都匹配的正片，未打开网页。' if zh else 'No matching title and episode. No navigation.')
+                return
+            if goal.action == 'search':
+                lines = []
+                for item in hits:
+                    label = re.sub(r'([\\\[\]<>*_\x60])', r'\\\1', item['title'])
+                    lines.append(label + '\n' + item['url'])
+                yield ev.TextDelta(text='\n\n'.join(lines))
                 return
             url = hits[0]['url']
             self._tool_state['host.title'] = hits[0]['title']
@@ -847,6 +966,11 @@ class Turn:
                 async for event in stream:
                     yield event
             yield ev.TextDelta(text=event.summary)
+            return
+        if url and (self._native_player(url) or 'host_browser_open' not in self._tools):
+            async with aclosing(self._video_destination(url, allow_mcp=False)) as stream:
+                async for event in stream:
+                    yield event
             return
         if url:
             async with aclosing(self._direct_step(self._tools['host_browser_open'], {'url':url})) as stream:
@@ -876,40 +1000,22 @@ class Turn:
 
     async def _open_video(self, search: VideoSearch) -> AsyncIterator[ev._Event]:
         """Pass an exact search result to the approved browser. Report only its receipt."""
-        browser = self._tools.get('host_browser_open') or self._tools.get('open_url') or self._tools.get('open_in_app_browser')
-        arguments = {'query': search.query}
-        lines = []
-        video = None
-        for spec in (search, browser):
-            if self._cancel_requested:
-                raise RunCancelled('Video request cancelled')
-            if spec is None:
-                lines.append(text(self._lang, 'bili.no_browser'))
-                break
-            async with aclosing(self._direct_step(spec, arguments)) as stream:
-                async for event in stream:
-                    yield event
-            if not isinstance(event, ev.StepEnd):
-                raise RunCancelled('Missing tool receipt')
-            lines.append(event.summary)
-            if event.status != 'completed':
-                break
-            result = event.output
-            if spec is search:
-                video = next(iter(result['videos']), None)
-                url = video['url'] if video else result['search_page']
-                label = self._tool_state['bili.destinations'][url]
-                # Treat site titles as plain text, including any Markdown delimiters.
-                label = re.sub(r'([\\\[\]<>*_\x60])', r'\\\1', label)
-                lines.append(label + (f" [{video['cite']}]" if video else ''))
-                lines.append(url)
-                arguments = {'url': url}
-            else:
-                if not video or not isinstance(event.output, dict) or event.output.get('playback') != 'playing':
-                    lines.append(text(self._lang, 'bili.playback' if video else 'bili.search_only'))
-        if self._cancel_requested:
-            raise RunCancelled('Video request cancelled')
-        yield ev.TextDelta(text='\n\n'.join(lines))
+        async with aclosing(self._direct_step(search, {'query':search.query})) as stream:
+            async for event in stream:
+                yield event
+        if event.status != 'completed':
+            yield ev.TextDelta(text=event.summary)
+            return
+        item = next(iter(event.output['videos']), None)
+        url = item['url'] if item else event.output['search_page']
+        label = self._tool_state['bili.destinations'][url]
+        self._tool_state['host.title'] = label
+        label = re.sub(r'([\\\[\]<>*_\x60])', r'\\\1', label)
+        label += f" [{item['cite']}]" if item else ''
+        report = f'{event.summary}\n\n{label}\n\n{url}\n\n'
+        async with aclosing(self._video_destination(url, playable=bool(item), prefix=report)) as stream:
+            async for event in stream:
+                yield event
 
     async def _private_answer(self, model: Model, prompt: str, instruction: str, price: ModelPrice | None) -> str:
         """A single tool-free model pass. Never stream private planning or cloud reasoning to clients."""
@@ -1328,7 +1434,9 @@ class Turn:
         self._summarize(list(reports.values()))
 
     def _agent(self) -> Agent[None, str]:
-        tools = [self._function_tool(spec) for spec in self._tools.values() if spec.handler is not None]
+        tools = [self._function_tool(spec) for spec in self._tools.values()
+                 if spec.handler is not None and not (isinstance(spec, ClientTool)
+                                                     and spec.capability.startswith('video.'))]
         capabilities: list[Any] = [
             NativeTool(DashScopeBuiltinTool(name=spec.native))  # type: ignore[arg-type]
             for spec in self._tools.values() if spec.native

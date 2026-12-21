@@ -128,6 +128,180 @@ class HostTests(unittest.TestCase):
         self.assertEqual(accepted, [])
         self.assertEqual(set(rejected.values()), {'browser_unavailable'})
 
+    def video_request(self, *names, question='帮我搜索并播放B站原神官方最新视频', providers=('bilibili',), tools=()):
+        self.body['messages'][0]['content'] = question
+        self.body['tools'] = list(tools)
+        result = self.bind(*names, player={'id':'screen_a', 'visible':True, 'providers':list(providers)})
+        self.assertEqual(result['rejected'], {})
+
+    def video_reply(self, events, capability, output):
+        path = self.next_call(events)
+        claimed = self.claim(path)
+        self.assertEqual(claimed['capability'], capability)
+        self.post(path+'/result', self.receipt(claimed, output)).raise_for_status()
+        return claimed['arguments']
+
+    def test_legacy_md_official_lookup_survives_host_browser_search(self):
+        from test_bilibili import VIDEO
+        self.body['messages'][0]['content'] = '帮我搜索并播放B站原神官方最新视频'
+        self.body['tools'] = ['web_search']
+        self.bind('browser.open','browser.search')
+        with patch('agent.bilibili.lookup', return_value=VIDEO) as lookup, self.run_stream() as response:
+            events = stream(response)
+            args = self.video_reply(events,'browser.open',dict(url=VIDEO.url, visible=True, playback='playing'))
+            self.assertEqual(args, {'url':VIDEO.url})
+            rest = list(events)
+            self.assertNotIn('host.call',str(rest))
+            self.assertIn('已确认播放',str(rest))
+            lookup.assert_awaited_once_with('原神')
+        self.assertFalse(self.fake.requests)
+
+    def test_video_latest_native_priority_and_validation(self):
+        from test_bilibili import VIDEO
+        self.video_request('video.latest','video.play','browser.search','browser.open','browser.media')
+        with self.run_stream() as response:
+            events = stream(response)
+            path = self.next_call(events)
+            lookup = self.claim(path)
+            self.assertEqual(lookup['capability'],'video.latest')
+            self.assertEqual(lookup['arguments'],dict(name='原神'))
+            upload = dict(name=VIDEO.name,uid=VIDEO.mid,title=VIDEO.title,bvid=VIDEO.bvid,
+                          published_unix=1704067200,verified=True,latest=True)
+            for bad in (dict(uid=9999),dict(verified=False),dict(latest=False),dict(published_unix=9999999999),
+                        dict(name='游戏剪辑'),dict(bvid='https://example.org/')):
+                self.assertEqual(self.post(path+'/result',self.receipt(lookup,{**upload,**bad})).status_code,422)
+            self.post(path+'/result',self.receipt(lookup,upload)).raise_for_status()
+            path = self.next_call(events)
+            claim = self.claim(path)
+            self.assertEqual(claim['capability'],'video.play')
+            self.assertEqual(claim['arguments'],dict(player_id='screen_a',url=VIDEO.url))
+            receipt = dict(player_id='screen_a',url=VIDEO.url,visible=True,playback='playing',before_ms=100,
+                           after_ms=950,advertising=False,fullscreen=False)
+            for bad in (dict(player_id='other'),dict(url=URL),dict(visible=False),dict(advertising=True),dict(after_ms=100)):
+                self.assertEqual(self.post(path+'/result', self.receipt(claim,{**receipt,**bad})).status_code,422)
+            self.post(path+'/result',self.receipt(claim,receipt)).raise_for_status()
+            rest = list(events)
+            self.assertNotIn('host.call',str(rest))
+            self.assertIn('进度已推进',str(rest))
+        self.assertFalse(self.fake.requests)
+
+    def test_unsupported_provider_uses_legacy_surface_before_dispatch(self):
+        from test_bilibili import VIDEO
+        self.video_request('video.play','browser.open',providers=('mango',),tools=('web_search',))
+        with patch('agent.bilibili.lookup',return_value=VIDEO), self.run_stream() as response:
+            events = stream(response)
+            args = self.video_reply(events,'browser.open',dict(url=VIDEO.url,visible=True,playback='paused'))
+            self.assertEqual(args['url'],VIDEO.url)
+            rest = list(events)
+            self.assertNotIn('host.call',str(rest))
+            self.assertIn('暂停状态',str(rest))
+        self.assertFalse(self.fake.requests)
+
+    def test_native_unknown_stops_without_duplicate_browser(self):
+        from test_bilibili import VIDEO
+        self.video_request('video.play','browser.open',question='播放 '+VIDEO.url)
+        with self.run_stream() as response:
+            events = stream(response)
+            path = self.next_call(events)
+            claim = self.claim(path)
+            self.assertEqual(claim['capability'],'video.play')
+            self.post(path+'/result',self.receipt(claim,{},status='unknown')).raise_for_status()
+            rest = list(events)
+            self.assertNotIn('host.call',str(rest))
+            self.assertNotIn('approval.required',str(rest))
+            self.assertIn('failed',str(rest))
+        self.assertFalse(self.fake.requests)
+
+    def test_native_decline_never_opens_browser(self):
+        from test_bilibili import VIDEO
+        self.video_request('video.play','browser.open',question='播放 '+VIDEO.url)
+        with self.run_stream() as response:
+            events = stream(response)
+            approval=next(e for e in events if e['type']=='approval.required')
+            self.assertEqual(approval['tool'],'host_video_play')
+            self.decision(approval,False)
+            rest=list(events)
+            self.assertNotIn('host.call',str(rest))
+            self.assertNotIn('approval.required',str(rest))
+        self.assertFalse(self.fake.requests)
+
+    def test_player_scope_and_controls(self):
+        self.video_request('video.status','video.control','video.fullscreen','browser.media',question='暂停播放')
+        with self.run_stream() as response:
+            events=stream(response)
+            args=self.video_reply(events,'video.control',dict(player_id='screen_a',url='https://www.bilibili.com/video/BV1TESTONLY1/',
+                visible=True,playback='paused',before_ms=200,after_ms=200,advertising=False,fullscreen=False))
+            self.assertEqual(args,dict(player_id='screen_a',action='pause'))
+            self.assertIn('暂停状态',str(list(events)))
+        self.assertFalse(self.fake.requests)
+
+    def test_series_uses_host_resolver_before_generic_search(self):
+        self.video_request('video.series','video.search','video.play','browser.open','browser.search',
+                           question='帮我搜索并播放大侦探11季第六案',providers=('mango',))
+        with self.run_stream() as response:
+            events=stream(response)
+            url='https://www.mgtv.com/b/123/456.html'
+            args=self.video_reply(events,'video.series',dict(sources=[dict(title='大侦探第十一季06案（上）',url=url)]))
+            self.assertEqual(args,dict(query='大侦探11季第六案'))
+            args=self.video_reply(events,'video.play',dict(player_id='screen_a',url=url,visible=True,playback='waiting',
+                   before_ms=0,after_ms=0,advertising=True,fullscreen=False))
+            self.assertEqual(args,dict(player_id='screen_a',url=url))
+            rest=list(events)
+            self.assertIn('广告',str(rest))
+            self.assertNotIn('host.call',str(rest))
+        self.assertFalse(self.fake.requests)
+
+    def test_hidden_or_missing_player_cannot_negotiate_controls(self):
+        for player in (None,dict(id='player',visible=False,providers=['bilibili'])):
+            offer=Offer.model_validate(self.offer('video.play','video.control','video.latest',player=player))
+            accepted,rejected=negotiate(offer,{grant(k) for k in CATALOG},self.route)
+            self.assertEqual(accepted,['video.latest'])
+            self.assertEqual(rejected,{'video.play':'player_unavailable','video.control':'player_unavailable'})
+
+    def test_native_timeout_is_terminal_even_with_visible_browser(self):
+        from test_bilibili import VIDEO
+        self.video_request('video.play','browser.open',question='播放 '+VIDEO.url)
+        with patch('agent.md_bridge.Channel',side_effect=lambda a,c: Channel(a,c,timeout=.6)):
+            with self.run_stream() as response:
+                events=stream(response)
+                path=self.next_call(events)
+                claim=self.claim(path)
+                self.assertEqual(claim['capability'],'video.play')
+                rest=list(events)
+                self.assertNotIn('host.call',str(rest))
+                self.assertNotIn('approval.required',str(rest))
+                self.assertTrue(any(e['type']=='step.end' and e['status']=='failed' for e in rest))
+            self.assertEqual(self.post(path+'/result',self.receipt(claim,{},status='unknown')).status_code,409)
+
+    def test_host_search_only_never_plays(self):
+        self.video_request('video.play','video.search','browser.open',question='搜索登月视频')
+        with self.run_stream() as response:
+            events=stream(response)
+            args=self.video_reply(events,'video.search',{'sources':[dict(title='登月',url=URL)]})
+            self.assertEqual(args,dict(query='登月视频'))
+            rest=list(events)
+            self.assertIn('登月',str(rest))
+            self.assertNotIn('host.call',str(rest))
+        self.assertFalse(self.fake.requests)
+
+    def test_no_missing_grant_substitution(self):
+        self.video_request('browser.open','browser.search')
+        with self.run_stream() as response:
+            events=list(stream(response))
+            self.assertNotIn('host.call',str(events))
+            self.assertIn('请授权',str(events))
+        self.assertFalse(self.fake.requests)
+
+    def test_native_fullscreen_reports_actual_state(self):
+        self.video_request('video.fullscreen','browser.media',question='进入视频全屏')
+        with self.run_stream() as response:
+            events=stream(response)
+            args=self.video_reply(events,'video.fullscreen',dict(player_id='screen_a',url='https://www.bilibili.com/video/BV1TESTONLY1/',
+                visible=True,playback='paused',before_ms=500,after_ms=500,advertising=False,fullscreen=False))
+            self.assertEqual(args,dict(player_id='screen_a',enabled=True))
+            self.assertIn('未全屏',str(list(events)))
+        self.assertFalse(self.fake.requests)
+
     def test_discovery_and_background_policy(self):
         caps = self.c.get(ROOT + '/capabilities', headers=self.headers).raise_for_status().json()
         self.assertEqual(caps['protocol'], 1)

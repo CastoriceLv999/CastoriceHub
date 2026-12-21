@@ -9,6 +9,8 @@ from typing import Annotated, Literal
 from pydantic import AfterValidator, Field
 
 from .browser_intent import goal
+from .bilibili import OfficialSearch, VideoSearch
+from . import video_session as video
 from .host_protocol import Channel, HostCall, Offer, Receipt, TTL, VERSION
 from .mcp_bridge import BridgeError, public_url
 from .mcp_tools import supplied_urls
@@ -86,6 +88,15 @@ class MediaReceipt(Opened):
     fullscreen: bool
 
 
+class PlayVideo(Target):
+    player_id: Identifier
+
+
+class PlayerReceipt(MediaReceipt):
+    player_id: Identifier
+    advertising: bool
+
+
 class Interaction(Target):
     action: Literal['click','type','key']
     text: Annotated[str, Field(max_length=96), AfterValidator(_plain)]
@@ -125,6 +136,20 @@ class Capability:
 
 
 CATALOG = {
+    'video.latest': Capability('查询官方最新投稿', 'Resolve official upload', video.LatestQuery, video.LatestUpload,
+        'Return the latest verified official Bilibili upload without opening it.'),
+    'video.search': Capability('搜索视频', 'Search videos', Search, Results,
+        'Return matching public video titles and links without playing.'),
+    'video.series': Capability('查找剧集', 'Resolve episodes', Search, Results,
+        'Return matching public episodes without playing. Preserve season, case, episode and part.'),
+    'video.play': Capability('在应用播放器播放', 'Play in host player', PlayVideo, PlayerReceipt,
+        'Play exactly one approved destination in the specified visible player.', True),
+    'video.status': Capability('检查视频进度', 'Inspect video progress', video.Session, PlayerReceipt,
+        'Sample the current player without starting playback.', True),
+    'video.control': Capability('控制视频播放', 'Control video playback', video.VideoControl, PlayerReceipt,
+        'Pause or resume the current visible player.', True),
+    'video.fullscreen': Capability('切换视频全屏', 'Change video fullscreen', video.Fullscreen, PlayerReceipt,
+        'Change fullscreen state in the current visible player.', True),
     'browser.open': Capability('内置浏览器打开', 'Open in host browser', Target, Opened,
         'Open a supplied or verified public HTTPS URL in the visible client browser. Opening is not proof of playback.',
         True, replaces='open_url'),
@@ -188,6 +213,8 @@ def negotiate(offer, grants, route):
             rejected[key] = 'not_granted'
         elif block := reason(key, route):
             rejected[key] = block
+        elif key.startswith('video.') and spec.visible and (not offer.player or not offer.player.visible):
+            rejected[key] = 'player_unavailable'
         elif key.startswith('browser.') and (offer.browser == 'none' or spec.visible and offer.browser != 'visible'):
             rejected[key] = 'browser_unavailable'
         else:
@@ -201,6 +228,7 @@ def negotiate(offer, grants, route):
 @dataclass(frozen=True, kw_only=True)
 class ClientTool(ToolSpec):
     capability: str
+    player: video.Player | None = None
 
 
 def direct_navigation(prompt):
@@ -218,6 +246,15 @@ def direct_navigation(prompt):
 
 
 def _arguments(channel, key, context, params):
+    if key.startswith('video.'):
+        # Only the direct dispatcher can mint the exact one-use command for this turn.
+        if context.turn_state.pop('video.command', None) != (key, params.model_dump()):
+            raise ToolError(text(context.lang, 'host.target'))
+        player = channel.agreement.offer.player
+        if CATALOG[key].visible and (not player or not player.visible or player.id != params.player_id):
+            raise ToolError(text(context.lang, 'host.target'))
+        if key == 'video.play' and not video.handles(player, params.url):
+            raise ToolError(text(context.lang, 'host.target'))
     if key in ('browser.media', 'browser.interact'):
         g = goal(channel.question)
         if not g:
@@ -260,13 +297,22 @@ def _adapter(channel: Channel, key):
         body = json.dumps(args, ensure_ascii=False, separators=(',', ':'))
         if len(preview) + len(body) > 1950:
             raise ToolError(text(context.lang, 'host.large'))
-        if key == 'browser.open' and context.turn_state.get('host.title'):
+        if key in ('browser.open', 'video.play') and context.turn_state.get('host.title'):
             preview += '\n' + context.turn_state['host.title']
         if args:
             preview += '\n' + body
+        if len(preview) > 1950:
+            raise ToolError(text(context.lang, 'host.large'))
 
         def validate(value):
             result = spec.output.model_validate(value, strict=True)
+            if isinstance(result, video.LatestUpload):
+                result.upload(args['name'])
+            if isinstance(result, PlayerReceipt):
+                if result.player_id != args['player_id'] or not video.handles(offer.player, result.url):
+                    raise ValueError('Player changed')
+                if result.advertising and result.playback == 'playing':
+                    raise ValueError('An ad is not playback evidence')
             if isinstance(result, MediaReceipt) and result.playback == 'playing' and result.after_ms <= result.before_ms:
                 raise ValueError('Playback did not advance')
             if isinstance(result, Target) and args.get('url') and result.url != args['url']:
@@ -279,7 +325,14 @@ def _adapter(channel: Channel, key):
             if channel.stopped or channel.closed:
                 context.turn_state['host.stopped'] = True
         data = result.model_dump()
-        if isinstance(result, Results):
+        if isinstance(result, video.LatestUpload):
+            upload = result.upload(args['name'])
+            context.turn_state['bili.verified'] = upload
+            channel.urls.add(upload.url)
+            data['digest'] = upload.summary(context.lang)
+            for label, url in ((upload.name, upload.listing), (upload.title, upload.url)):
+                context.cite(Source('web', title=label, url=url))
+        elif isinstance(result, Results):
             context.turn_state['host.search'] = data['sources']
             for link in data['sources']:
                 channel.urls.add(link['url'])
@@ -305,15 +358,28 @@ def _adapter(channel: Channel, key):
         # Keep document text and private playback metadata out of the expanded step receipt.
         receipt = {k: data[k] for k in ('capability', 'call_id', 'visible', 'playback', 'state', 'shown', 'fullscreen') if k in data}
         label = text(lang, 'host.done', task=labels[lang])
-        if data.get('visible'):
+        if key == 'video.latest':
+            label = data['digest']
+        elif key.startswith('video.') and data.get('visible'):
+            from .browser_control import summary
+            action = 'fullscreen' if key == 'video.fullscreen' else ''
+            state = data['playback']
+            if data['advertising']:
+                label = '正在播放广告，尚未确认正片。' if lang == 'zh-CN' else 'Advertisement detected. Content not confirmed.'
+            elif state == 'unknown':
+                label = '宿主尚未确认播放状态。' if lang == 'zh-CN' else 'Player status unconfirmed.'
+            else:
+                label = summary(dict(action=action, state=state, fullscreen=data['fullscreen']), lang)
+            return Rendered(label, output={**receipt, 'advertising':data['advertising']})
+        elif data.get('visible'):
             label = text(lang, 'host.visible')
         if data.get('playback') == 'playing':
             label += text(lang, 'host.playing')
         return Rendered(label, output=receipt)
 
-    return ClientTool(grant(key), labels, labels, capability=key, parameters=spec.params,
+    return ClientTool(grant(key), labels, labels, capability=key, parameters=spec.params, player=offer.player,
                       description=spec.description, handler=handler, render=render, default=False,
-                      risk='local', timeout=105, cites=spec.output in (Results, Page, Selection),
+                      risk='local', timeout=105, cites=spec.output in (Results, Page, Selection, video.LatestUpload),
                       instructions=lambda lang: text(lang, 'host.note'))
 
 
@@ -321,5 +387,7 @@ def bind(channel, selected, question):
     """Replace colliding generic tools. Never start a second provider after a host failure."""
     channel.question = question
     replaced = {CATALOG[key].replaces for key in channel.agreement.accepted}
-    retained = [t for t in selected if t.name not in replaced]
-    return [*retained, *(_adapter(channel, key) for key in channel.agreement.accepted)]
+    protected = any(isinstance(t, (OfficialSearch, VideoSearch)) for t in selected)
+    retained = [t for t in selected if t.name not in replaced or isinstance(t, (OfficialSearch, VideoSearch))]
+    return [*retained, *(_adapter(channel, key) for key in channel.agreement.accepted
+                         if not (protected and key == 'browser.search'))]

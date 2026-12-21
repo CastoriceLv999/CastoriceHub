@@ -125,6 +125,8 @@ def _upload(state: dict, mid: int, name: str) -> Upload:
             or state['playReverse'] is not False or state['listError']['trueCode'] != 0
             or first['index'] != 0 or first['bvid'] != bvid or state['bvid'] != bvid):
         raise ValueError
+    if name == '原神' and mid != 401742377:
+        raise ValueError('Unexpected official account')
     if (str(account['mid']) != str(mid) or owner['mid'] != mid
             or _key(account['name']) != _key(name) or _key(owner['name']) != _key(name)
             or account['Official']['type'] != 1 or not account['Official']['title'].strip()):
@@ -203,7 +205,12 @@ def _request_failure(lang: str, error: httpx.HTTPError) -> str:
     return text(lang, 'bili.timeout' if isinstance(error, httpx.TimeoutException) else 'bili.network')
 
 
-def upload_search(name: str) -> ToolSpec:
+@dataclass(frozen=True, kw_only=True)
+class OfficialSearch(ToolSpec):
+    account: str
+
+
+def upload_search(name: str) -> OfficialSearch:
     """A scoped web_search implementation. Only native turns with web search enabled can select it."""
     async def search(context: ToolContext, args: SearchWeb) -> dict:
         if 'bili.lookup' not in context.turn_state:
@@ -225,11 +232,11 @@ def upload_search(name: str) -> ToolSpec:
         return {'publisher': upload.name, 'uid': upload.mid, 'title': upload.title, 'published_utc8': upload.published,
                 'url': upload.url, 'sources': sources, 'digest': upload.summary(context.lang)}
 
-    return ToolSpec(
+    return OfficialSearch(
         'web_search', {'zh-CN': '正在核对 B 站官方投稿', 'en-US': 'Checking Bilibili uploads'},
         {'zh-CN': '核对 B 站官方投稿', 'en-US': 'Verify Bilibili upload'},
         description='Check the requested official Bilibili account and its latest public upload. Returns its exact video URL.',
-        parameters=SearchWeb, handler=search, timeout=18, cites=True, approval='always',
+        parameters=SearchWeb, handler=search, timeout=18, cites=True, approval='always', account=name,
         approval_preview=lambda args, lang: text(lang, 'bili.ask', query=name),
         render=lambda output, args, lang: Rendered(output['digest'], output=output),
         instructions=lambda lang: text(lang, 'bili.instructions'))

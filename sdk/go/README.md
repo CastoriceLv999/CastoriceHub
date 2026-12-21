@@ -1,4 +1,6 @@
-# Castorice Hub Go SDK · 1.3.0
+# Castorice Hub Go SDK · 1.4.0
+
+[Native video sessions and MD migration](../../docs/native-video.md)
 
 [Visible browser actions and receipt examples](../../docs/visible-browser.md)
 

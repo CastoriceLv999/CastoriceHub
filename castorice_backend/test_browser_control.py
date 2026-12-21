@@ -160,6 +160,33 @@ class WindowTests(unittest.IsolatedAsyncioTestCase):
 class ApiTests(unittest.TestCase):
     server=md.MDTests.server
 
+    def test_official_upload_reaches_only_reviewed_mcp_destination(self):
+        from test_bilibili import VIDEO
+        from agent.public_web import public_tools
+        md.MDTests.setUp(self)
+        self.route=dict(LOCAL, routing={'enabled':True,'mcp':True}, offline=False)
+        hub=MCPHub(self.path.parent,lambda _:True)
+        hub.servers['playwright']=FakeServer('playwright')
+        tools=(*public_tools(), *mcp_tools(hub))
+        with patch.object(md,'BUILTIN_TOOLS',tools), patch('agent.bilibili.lookup',return_value=VIDEO), self.server() as client:
+            path='/api/v1/agent'
+            question='帮我搜索并播放B站原神官方最新视频'
+            with client.stream('POST',path,json={'messages':[md.user(question)]}) as resp:
+                events=md.events(resp.raise_for_status())
+                start=next(events)
+                prompts=[]
+                for event in events:
+                    if event.type=='approval.required':
+                        prompts.append(event.tool)
+                        if event.tool=='mcp_browser':
+                            self.assertIn(VIDEO.url,event.arguments_summary)
+                            self.assertIn(str(VIDEO.mid),event.arguments_summary)
+                        client.post(f'{path}/{start.message_id}/approvals/{event.approval_id}',
+                                    json={'approved':event.tool=='web_search'}).raise_for_status()
+                self.assertEqual(prompts,['web_search','mcp_browser'])
+        self.assertFalse(hub.visible.active)
+        self.assertFalse(self.fake.requests)
+
     def test_original_prompt_routes_without_any_url(self):
         md.MDTests.setUp(self)
         self.route=dict(LOCAL, routing={'enabled':True,'mcp':True},offline=False)

@@ -42,6 +42,7 @@ A public checkout builds **Lite** with initials. **Full** uses the same code and
 
 ## Integration and maintenance
 
+- [Native video sessions, Bilibili dispatch and MD integration](docs/native-video.md)
 - [Visible browser, playback verification and MD handlers](docs/visible-browser.md)
 
 - [Setup, model providers and operation](docs/standalone-hub.md) · [Agent and tool guide](docs/agent-guide.md)
