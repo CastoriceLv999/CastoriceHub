@@ -1,5 +1,7 @@
 # Castorice host protocol v1
 
+Hub 1.7.0-preview.3 adds [application help, settings and actions](product-tools.md) for independently paired local clients.
+
 Hub 1.4 adds [optional host video sessions](native-video.md). Existing browser-only hosts remain supported.
 
 Hub 1.3 adds optional [visible browser interaction and playback receipts](visible-browser.md) to protocol v1.

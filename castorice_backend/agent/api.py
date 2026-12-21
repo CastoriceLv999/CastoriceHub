@@ -60,7 +60,7 @@ from .app_dispatch import AppPolicy, dependencies
 from .team_profiles import Profiles
 from .capabilities import hub_review
 from .mcp_tools import MCPTool
-from .host_tools import bind as bind_host
+from .host_tools import bind as bind_host, md_settings_change
 from . import video_session as video
 from .host_protocol import Channel
 from .local_code import HostTool, for_language, requested_language, standalone_program
@@ -328,6 +328,11 @@ def agent_router(
         use_browser = bool(browser_request and not declared and browser_entry
                            and browser_entry.reason in ('', 'runtime_missing')
                            and (manual_browser or automatic or audience == 'native'))
+        if md_settings_change(channel):
+            # The request belongs to the host settings UI, including when the
+            # prompt contains words that usually select browser automation.
+            use_browser = False
+            selected_names = []
         if use_browser or (declared and manual_browser):
             selected_names = ['web_search'] if use_browser and bili_fallback and not host_latest else []
         if schedule and local and not schedule['local_tools'] and selected_names is None:

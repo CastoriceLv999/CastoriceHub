@@ -69,6 +69,7 @@ class Running:
     policy: AppPolicy | None = None
     reviews: dict = field(default_factory=dict)
     client_approvals: set[str] = field(default_factory=set)
+    web_approvals: set[str] = field(default_factory=set)
     dialogs: dict[str, asyncio.Task] = field(default_factory=dict)
     cards: dict[str, Slot] = field(default_factory=dict)
     card_errors: set[str] = field(default_factory=set)
@@ -220,7 +221,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                              'tools': json.loads(state['tools']), 'route': describe(state, snapshot),
                              'catalog': [{**item.public('zh-CN'), 'offline': name in OFFLINE, 'public': name in PUBLIC}
                                          for name, item in items.entries.items()],
-                             'host_catalog': host_tools.settings_rows(snapshot),
+                             'host_catalog': [row for row in host_tools.settings_rows(snapshot)
+                                              if not row['name'].startswith('host_app_')],
                              'recent': [dict(r) for r in recent]}, headers=HEADERS)
 
     @router.get('/api/settings/md')
@@ -336,7 +338,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         snapshot = runtime('agent')
         route = describe(state, snapshot)
         return JSONResponse({'version': 1, 'protocol': PROTOCOL_VERSION, 'team_protocol': TEAM_PROTOCOL, **route,
-                             'host_protocol': host_tools.discovery(set(json.loads(state['tools'])), snapshot),
+                             'host_protocol': host_tools.discovery(set(json.loads(state['tools'])), snapshot,
+                                                                   paired='pairing_id' in state.keys()),
                              'limits': {'body_bytes': MAX_BODY, 'context_count': MAX_CONTEXTS,
                                         'messages': MAX_MESSAGES, 'text_chars': MAX_TEXT, 'per_item_chars': 64_000},
                              'events': list(EVENT_TYPES), 'event_schema': event_schema(),
@@ -349,6 +352,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         offer = await read_body(request, Offer)
         await refresh()
         state = authorize(request)
+        if any(k.startswith('app.') for k in offer.capabilities) and 'pairing_id' not in state.keys():
+            raise HTTPException(403, {'code': 'independent_pairing_required'})
         if 'client_id' in state.keys() and state['client_id'] != offer.client_id:
             raise HTTPException(403, {'code': 'client_mismatch'})
         route = runtime('agent')
@@ -455,6 +460,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if decision is None:
             raise HTTPException(409, '审批已经失效或已处理')
         job.client_approvals.discard(approval_id)
+        if not body.approved and approval_id in job.web_approvals:
+            # Stop before a follow-up model call can open a native desktop prompt.
+            turn.cancel()
+        job.web_approvals.discard(approval_id)
         log.approval_decided(turn.message_id, approval_id, body.approved)
         return {'ok': True, 'decision': decision}
 
@@ -697,6 +706,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                 task.cancel()
                 if event.type == 'approval.required' and policy:
                     job.client_approvals.add(event.approval_id)
+                    if policy.client_id == 'castorice-md' and event.tool in ('web_search', 'web_extract'):
+                        job.web_approvals.add(event.approval_id)
                 if event.type == 'approval.required' and event.choices and 'session' in event.choices:
                     # MD cannot grant persistent access to a folder in the parent application.
                     event = event.model_copy(update={'choices': ['session']})

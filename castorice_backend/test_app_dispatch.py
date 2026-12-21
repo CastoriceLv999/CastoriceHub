@@ -443,6 +443,29 @@ class DispatchTests(unittest.TestCase):
         data.pop('tools')
         return data
 
+    def test_md_declined_web_does_not_try_another_tool(self):
+        from agent.web_search import hybrid_web_search
+        self.route['offline'] = False
+        web = hybrid_web_search(lambda: self.fail('unexpected cloud'))
+        registry = [web if t.name == 'web_search' else t for t in md.BUILTIN_TOOLS]
+        with patch.object(md, 'BUILTIN_TOOLS', registry), self.server() as c:
+            _, auth = self.pair('castorice-md', 'web_search', 'search_apps')
+            req = self.body(auth, '帮我把主题背景替换成夏天')
+            req.update(dispatch='explicit', tools=['web_search', 'search_apps'])
+            self.fake.responses = [call('s', {'query': 'summer'}, 'web_search'),
+                                   call('other', {'name': 'wallpaper'}, 'search_apps')]
+            with c.stream('POST', md.TURNS, headers=auth, json=req) as response:
+                events = stream(response)
+                approval = next(e for e in events if e['type'] == 'approval.required')
+                self.assertEqual(approval['tool'], 'web_search')
+                path = md.TURNS + '/' + req['request_id']
+                c.post(path + '/approvals/' + approval['approval_id'], headers=auth,
+                       json={'approved': False}).raise_for_status()
+                rest = list(events)
+                self.assertEqual(rest[-1]['status'], 'cancelled')
+                self.assertNotIn('search_apps', str(rest))
+                self.assertEqual(len(self.fake.requests), 1)
+
     def test_auto_common_desktop_requires_real_approval_once(self):
         self.app('Genshin.exe')
         self.apps[0] = replace(self.apps[0], name='云·原神')

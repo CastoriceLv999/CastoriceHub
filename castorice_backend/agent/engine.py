@@ -653,6 +653,11 @@ class Turn:
                         yield event
             else:
                 draft, receipt = [], None
+                # On a write turn the host is authoritative. A model may ask
+                # for a lookup first or even announce success without writing.
+                writes = {name for name, tool in self._tools.items()
+                          if isinstance(tool, ClientTool) and tool.final_receipt}
+                write_steps = set()
                 async with self._agent().run_stream_events(
                     self._user_prompt(),
                     message_history=self._history or None,
@@ -664,6 +669,13 @@ class Turn:
                         run.cancel()
                     async for event in run:
                         for out in self._translate(event):
+                            if writes:
+                                if isinstance(out, ev.TextDelta):
+                                    continue
+                                if isinstance(out, ev.StepStart) and out.tool in writes:
+                                    write_steps.add(out.step_id)
+                                if isinstance(out, ev.StepEnd) and out.step_id in write_steps:
+                                    receipt = out
                             if auto_host and isinstance(out, ev.TextDelta):
                                 draft.append(out.text)
                                 continue
@@ -673,9 +685,15 @@ class Turn:
                             yield out
                         if self._stop is not None:
                             raise self._stop
-                        if receipt and receipt.status in ('completed', 'declined'):
+                        if receipt and (writes or receipt.status in ('completed', 'declined')):
                             self._last_request = True
                             break
+                if writes and not self._cancel_requested:
+                    if receipt:
+                        yield ev.TextDelta(text=receipt.summary)
+                    else:
+                        yield ev.TextDelta(text='未收到应用的设置更改回执，无法确认已更改。'
+                                           if self._lang == 'zh-CN' else 'No setting change was confirmed by the app.')
                 if auto_host and not self._cancel_requested:
                     self._run = None
                     if receipt is None and self._usage.requests < self._limits.max_steps:

@@ -169,6 +169,127 @@ class PairingTests(unittest.TestCase):
             self.assertEqual(c.get(md.CAPS, headers=hb).json()['tools'], ['create_chart'])
             self.assertEqual(self.revoke(b).status_code, 200)
 
+    def test_product_access_is_independent_local_and_opt_in(self):
+        from agent.host_tools import APP_OPS, AppChange, AppText, grant, reason
+        from pydantic import ValidationError
+        for name in APP_OPS:
+            self.assertEqual(reason(name, LOCAL), '')
+            for route in (dict(LOCAL, mode='hybrid'), dict(LOCAL, mode='cloud'),
+                          dict(LOCAL, hybrid={'inference':'local'}), dict(LOCAL, offline=True)):
+                self.assertTrue(reason(name,route))
+        for v in (True, '80', float('inf'), float('nan')):
+            with self.assertRaises(ValidationError):
+                AppChange.model_validate({'key':'cards','value':v})
+        with self.assertRaises(ValidationError):
+            AppText(text='   ')
+        with self.server() as c:
+            self.configure('host_app_settings_set').raise_for_status()
+            _, auth=self.pair('castorice-md')
+            rows=c.get(CLIENTS+'/catalog',headers=self.ui).raise_for_status().json()['tools']
+            self.assertEqual({t['name'] for t in rows if t['name'].startswith('host_app_')},
+                             {grant(k) for k in APP_OPS})
+            for headers, status in ((auth,200),(self.headers,403)):
+                req = self.body(headers)
+                caps=c.get(ROOT+'/capabilities',headers=headers).raise_for_status().json()
+                self.assertFalse(any(caps['host_protocol']['operations'][k]['granted'] for k in APP_OPS))
+                offer={k:req[k] for k in ('request_id','route_id','session_id','space_id')}
+                offer.update(versions=[1], client_id='castorice-md',instance_id=uuid.uuid4().hex,
+                             scope_id='scene',revision=1,capabilities=list(APP_OPS))
+                response=c.post(ROOT+'/negotiate',headers=headers,json=offer)
+                self.assertEqual(response.status_code,status)
+                if status==200:
+                    self.assertFalse(response.json()['accepted'])
+                    self.assertIsNone(response.json()['host'])
+                    self.assertEqual(set(response.json()['rejected'].values()),{'not_granted'})
+
+    def test_md_no_write_receipt_never_announces_success(self):
+        with self.server() as c:
+            _, auth=self.pair('castorice-md','host_app_settings_set','create_chart')
+            req=self.body(auth,'把卡片透明度调到 80%')
+            req['tools']=['create_chart']
+            offer={k:req[k] for k in ('request_id','route_id','session_id','space_id')}
+            offer.update(versions=[1],client_id='castorice-md',instance_id=uuid.uuid4().hex,
+                         scope_id='scene',revision=1,capabilities=['app.settings.set'])
+            req['host']=c.post(ROOT+'/negotiate',headers=auth,json=offer).raise_for_status().json()['host']
+            self.fake.responses=[answer('已经完成透明度设置。')]
+            with c.stream('POST',md.TURNS,headers=auth,json=req) as resp:
+                events=list(stream(resp))
+            self.assertNotIn('已经完成透明度设置',str(events))
+            self.assertIn('未收到应用的设置更改回执',str(events))
+            self.assertFalse(any(e['type']=='host.call' for e in events))
+            self.assertEqual([t['name'] for t in self.fake.requests[0]['body']['tools']],['host_app_settings_set'])
+
+    def test_md_summer_setting_requires_live_grant_and_receipt(self):
+        from test_agent_engine import call
+        with self.server() as c:
+            self.configure().raise_for_status()
+            _, auth = self.pair('castorice-md', 'host_app_settings_set')
+            ops = c.get(md.CAPS, headers=auth).raise_for_status().json()['host_protocol']['operations']
+            self.assertEqual({k for k in ops if k.startswith('app.')}, {
+                'app.context.get', 'app.help.search', 'app.settings.list', 'app.settings.get',
+                'app.settings.set', 'app.settings.reset', 'app.actions.list', 'app.actions.invoke'})
+            self.assertTrue(ops['app.settings.set']['granted'])
+            self.assertFalse(ops['app.settings.reset']['granted'])
+            req = self.body(auth, '帮我把主题背景替换成夏天')
+            req['dispatch'] = 'explicit'
+            offer = {k: req[k] for k in ('request_id', 'route_id', 'session_id', 'space_id')}
+            offer.update(versions=[1], client_id='castorice-md', instance_id=uuid.uuid4().hex,
+                         scope_id='scene', revision=0, browser='none', capabilities=['app.settings.set'])
+            reply = c.post(ROOT + '/negotiate', headers=auth, json=offer).raise_for_status().json()
+            self.assertEqual(reply['accepted'], ['app.settings.set'])
+            req['host'] = reply['host']
+            args = {'key': 'lake-season', 'value': 3}
+            self.fake.responses = [call('summer', args, 'host_app_settings_set'), answer('已切换为夏季')]
+            with c.stream('POST', md.TURNS, headers=auth, json=req) as response:
+                events = stream(response)
+                approval = next(e for e in events if e['type'] == 'approval.required')
+                self.assertEqual(approval['tool'], 'host_app_settings_set')
+                path = md.TURNS + '/' + req['request_id']
+                c.post(path + '/approvals/' + approval['approval_id'], headers=auth,
+                       json={'approved': True}).raise_for_status()
+                event = next(e for e in events if e['type'] == 'host.call')
+                target = path + '/calls/' + event['call_id']
+                claim = c.post(target + '/claim', headers=auth, json=req['host']).raise_for_status().json()
+                self.assertEqual(claim['arguments'], args)
+                receipt = {**req['host'], 'permit': claim['permit'], 'status': 'completed',
+                           'output': {'text': '已将四季湖景切换为夏季。'}}
+                c.post(target + '/result', headers=auth, json=receipt).raise_for_status()
+                rest=list(events)
+                self.assertEqual(rest[-1]['status'],'completed')
+                self.assertEqual(''.join(e['text'] for e in rest if e['type']=='text.delta'),receipt['output']['text'])
+                self.assertEqual(len(self.fake.requests),1)
+
+    def test_product_tool_bound_to_origin(self):
+        from test_agent_engine import call
+        with self.server() as c:
+            self.configure().raise_for_status()
+            _, a = self.pair('castorice-md', 'host_app_settings_reset')
+            _, b = self.pair('other-app', 'host_app_settings_reset')
+            req = self.body(a, '帮我把软件背景换成默认的')
+            req['tools'] = []
+            offer = {k: req[k] for k in ('request_id', 'route_id', 'session_id', 'space_id')}
+            offer.update(versions=[1], client_id='castorice-md', instance_id=uuid.uuid4().hex,
+                         scope_id='scene', revision=0, browser='none', capabilities=['app.settings.reset'])
+            self.assertEqual(c.post(ROOT + '/negotiate', headers=b, json=offer).status_code, 403)
+            reply = c.post(ROOT + '/negotiate', headers=a, json=offer).raise_for_status().json()
+            self.assertEqual(reply['accepted'], ['app.settings.reset'])
+            req['host'] = reply['host']
+            self.fake.responses = [call('reset', {'key':'ambient-theme'}, 'host_app_settings_reset'), answer('Done')]
+            with c.stream('POST', md.TURNS, headers=a, json=req) as response:
+                events = stream(response)
+                approval = next(e for e in events if e['type']=='approval.required')
+                path = md.TURNS + '/' + req['request_id']
+                c.post(path+'/approvals/'+approval['approval_id'],headers=a,json={'approved':True}).raise_for_status()
+                event = next(e for e in events if e['type']=='host.call')
+                target = path + '/calls/' + event['call_id']
+                self.assertGreaterEqual(c.post(target+'/claim',headers=b,json=req['host']).status_code, 400)
+                claim = c.post(target+'/claim',headers=a,json=req['host']).raise_for_status().json()
+                self.assertEqual(claim['arguments'], {'key':'ambient-theme'})
+                receipt = {**req['host'], 'permit':claim['permit'], 'status':'completed',
+                           'output':{'text':'已切回原空间主题'}}
+                c.post(target+'/result',headers=a,json=receipt).raise_for_status()
+                self.assertEqual(list(events)[-1]['status'],'completed')
+
     def test_one_revocation_during_host_call_preserves_other_stream(self):
         with self.server() as c:
             self.configure().raise_for_status()
