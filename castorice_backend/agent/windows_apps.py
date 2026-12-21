@@ -7,6 +7,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,9 +153,22 @@ def catalog_target(row: dict) -> Target | None:
 
 def _environment() -> dict[str, str]:
     # Avoid passing the backend's credentials, Python configuration or Electron flags to apps.
-    return {k: v for k, v in os.environ.items()
-            if not k.upper().startswith(('CASTORICE_', 'DASHSCOPE_', 'PYTHON', '_PYI_', 'ELECTRON_'))
-            and not k.upper().endswith(('_API_KEY', '_TOKEN', '_SECRET', '_PASSWORD'))}
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith(('CASTORICE_', 'DASHSCOPE_', 'PYTHON', '_PYI_', 'PYINSTALLER_',
+                                         'ELECTRON_', 'QT_', 'QTWEBENGINE_', 'QML_', 'MODEL_BEST', 'MODELBEST_'))
+           and k.upper() not in {'QML2_IMPORT_PATH', 'ICU_DATA', 'NODE_OPTIONS', 'NODE_PATH', '_MEIPASS2',
+                                  'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE'}
+           and not k.upper().endswith(('_API_KEY', '_TOKEN', '_SECRET', '_PASSWORD'))}
+    bundle = getattr(sys, '_MEIPASS', None)
+    if bundle:
+        base = os.path.normcase(os.path.abspath(bundle))
+        def external(entry):
+            path = os.path.normcase(os.path.abspath(entry.strip().strip('"')))
+            return path != base and not path.startswith(base + os.sep)
+        for name in env:
+            if name.upper() == 'PATH':
+                env[name] = os.pathsep.join(p for p in env[name].split(os.pathsep) if p and external(p))
+    return env
 
 
 def installed_apps() -> list[Target]:
@@ -195,7 +209,7 @@ def folder_entries(granted: tuple[str, ...]) -> list[Target]:
     return found
 
 
-def launch(target: Target) -> None:
+async def launch(target: Target, *, guard) -> dict | None:
     """Dispatch one approved identifier. Never run a shell, command line or shortcut supplied by a model."""
     if os.name != 'nt':
         raise OSError('Windows is required')
@@ -206,8 +220,9 @@ def launch(target: Target) -> None:
         command = [str(executable), 'shell:AppsFolder\\' + target.location]
     elif target.kind == 'folder':
         os.startfile(target.location, 'explore')
-        return
+        return None
     else:
-        command = [target.location]
+        from .windows_launch import start_application
+        return await start_application(target, guard)
     subprocess.Popen(command, cwd=str(Path(command[0]).parent), shell=False, env=_environment(),
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

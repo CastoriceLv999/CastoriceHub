@@ -288,19 +288,22 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('private', str(failure.exception))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows launch boundary')
-    def test_windows_dispatch_uses_only_the_confirmed_destination(self):
+    async def test_windows_dispatch_uses_only_the_confirmed_destination(self):
         app = self.app('Test', 'A Test.exe')
         package = catalog_target({'name': 'Notebook', 'package': 'Vendor.Note_123456789abcd!Main'})
         folder = file_target('Folder', self.root, folder=True)
         with patch('agent.windows_apps.subprocess.Popen') as run, patch('agent.windows_apps.os.startfile') as explore:
-            launch(app)
-            self.assertEqual(run.call_args.args[0], [app.location])
+            guard = Mock(return_value=True)
+            with patch('agent.windows_launch.start_application',new_callable=AsyncMock) as worker:
+                await launch(app,guard=guard)
+                worker.assert_awaited_once_with(app,guard)
+                run.assert_not_called()
+            await launch(package,guard=guard)
             self.assertFalse(run.call_args.kwargs['shell'])
             self.assertEqual(run.call_args.kwargs['stdin'], subprocess.DEVNULL)
             self.assertNotIn('DASHSCOPE_API_KEY', run.call_args.kwargs['env'])
-            launch(package)
             self.assertEqual(run.call_args.args[0][1], 'shell:AppsFolder\\' + package.location)
-            launch(folder)
+            await launch(folder,guard=guard)
             explore.assert_called_once_with(str(self.root), 'explore')
 
 

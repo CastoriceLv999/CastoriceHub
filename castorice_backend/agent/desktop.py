@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 import subprocess
 import unicodedata
@@ -193,7 +194,7 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
                   grant: Callable[[Target], bool] | None = None,
                   catalog: Callable[[], list[Target]] = installed_apps,
                   directories: Callable[[tuple[str, ...]], list[Target]] = folder_entries,
-                  dispatch: Callable[[Target], None] = launch) -> tuple[ToolSpec, ...]:
+                  dispatch: Callable[..., object] = launch) -> tuple[ToolSpec, ...]:
     async def inventory(context: ToolContext) -> list[Target]:
         # Share one snapshot across parallel calls, and refresh on the next user turn.
         state = context.turn_state
@@ -265,10 +266,26 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
                 valid = valid and await popup.valid(target)
             if not valid or (not popup and automatic and allowed and not allowed(target)):
                 raise ToolError(text(lang, 'desktop.changed'))
-            dispatch(target)
+            if dispatch is launch:
+                if target.kind == 'app':
+                    await context.progress(detail=text(lang,'desktop.observing'))
+                def current_scope():
+                    guard = context.turn_state.get('desktop.guard')
+                    return (not guard or guard()) and (not popup or popup.live())
+                if not current_scope():
+                    raise ToolError(text(lang, 'desktop.changed'))
+                report = await launch(target, guard=current_scope)
+            else:
+                report = dispatch(target)
+                if inspect.isawaitable(report):
+                    report = await report
         except (OSError, ValueError, subprocess.SubprocessError):
             raise ToolError(text(lang, 'desktop.failed')) from None
         result = {'name': target.name, 'status': 'requested'}
+        if isinstance(report, dict):
+            result.update(report)
+        if result['status'] in ('exited','failed','denied','changed','unconfirmed','handoff'):
+            return result
         if automatic:
             result['approval'] = 'remembered'
         elif popup and popup.persist:
@@ -305,14 +322,17 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
     def render_launch(output: dict, arguments: dict, lang: str) -> Rendered:
         if output['status'] == 'duplicate':
             return Rendered(text(lang, 'desktop.duplicate'), output=output)
+        status = output['status']
+        failed = status in ('exited','failed','denied','changed')
+        code = f"0x{output.get('exit_code',0) & 0xffffffff:08X}"
+        note = text(lang, 'desktop.' + status, name=output['name'], code=code)
         if output.get('approval') == 'remembered':
-            return Rendered(text(lang, 'desktop.remembered', name=output['name']), output=output)
-        note = text(lang, 'desktop.requested', name=output['name'])
+            note = ('已使用保存的授权。' if lang == 'zh-CN' else 'Used saved permission. ') + note
         if output.get('approval') == 'saved':
             note += '。已为当前配对记住此程序。' if lang=='zh-CN' else '. Saved for this paired client.'
         if output.get('approval') == 'unsaved':
             note += '。未保存长期授权，下次仍需确认。' if lang=='zh-CN' else '. Permission could not be saved.'
-        return Rendered(note, output=output)
+        return Rendered(note, output=output, failed=failed)
 
     def instructions(lang: str) -> str:
         return text(lang, 'desktop.instructions')

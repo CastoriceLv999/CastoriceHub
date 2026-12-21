@@ -642,7 +642,16 @@ Ambiguous requests or changes to the executable's file identity require a
 new confirmation. If saving fails, only the current action is approved.
 Folder grants cover opening that exact directory in Explorer. File reading
 and subfolders have separate permissions.
-Windows receiving a launch request does not guarantee a visible window.
+For local EXEs, Hub 1.6.1 launches the approved path in a disposable Windows
+helper. The helper resets the frozen DLL search directory, filters its environment
+and rechecks file identity before requesting Windows to open the application.
+See [PyInstaller's external program guidance](https://pyinstaller.org/en/stable/common-issues-and-pitfalls.html#launching-external-programs-from-the-frozen-application).
+
+A new responsive window is observed for at least 1.5 seconds, with a minimum
+startup observation of four seconds. The observation budget is ten seconds.
+A nonzero exit without a replacement window reports a failure with the exit code.
+Use the [launch receipt guide](native-review.md#启动结果) for the other outcomes.
+Packaged apps and folder opens can still report only a request.
 The Agent does not click inside the app, close it or pass command arguments.
 
 ## Opening web pages on Windows

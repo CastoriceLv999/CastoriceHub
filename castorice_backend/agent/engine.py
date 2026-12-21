@@ -1574,6 +1574,10 @@ class Turn:
                                             or self._tool_state.get('cloud.withheld')))):
             self._declined.add(ctx.tool_call_id or '')
             raise ToolFailed(text(self._lang, 'tool.declined'))
+        if spec.name == 'launch_app':
+            self._tool_state['desktop.guard'] = lambda: (
+                not self._cancel_requested and (not self._app_guard or self._app_guard())
+                and (not self._cloud_results or self._cloud_guard and self._cloud_guard()))
         if isinstance(spec, MCPTool) and spec.name == 'mcp_browser':
             self._tool_state['browser.owner'] = self._browser_owner
             self._tool_state['browser.guard'] = lambda: not self._cancel_requested and (

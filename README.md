@@ -42,6 +42,8 @@ A public checkout builds **Lite** with initials. **Full** uses the same code and
 
 ## Integration and maintenance
 
+- [Windows application launch receipts](docs/native-review.md#启动结果)
+
 - [Native confirmations for paired desktop applications](docs/native-review.md)
 
 - [Common permissions, automatic selection and MD integration](docs/common-permissions.md)
