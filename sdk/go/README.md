@@ -1,4 +1,6 @@
-# Castorice Hub Go SDK · 1.2.0
+# Castorice Hub Go SDK · 1.3.0
+
+[Visible browser actions and receipt examples](../../docs/visible-browser.md)
 
 This Go 1.25+ module uses the standard library. The service and its deployment target Windows x64. Add it to the MD module with a local replacement during development. Keep the module directory intact, including `release.pub`. No tag or public Go module is required.
 

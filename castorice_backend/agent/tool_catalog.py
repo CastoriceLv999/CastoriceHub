@@ -23,7 +23,7 @@ class Intent:
                     version=VERSIONS[self.server], command=self.command)
 
     def needs_input(self, prompt):
-        if self.server == 'playwright' and not has_public_url(prompt):
+        if self.server == 'playwright' and self.name != 'mcp_browser' and not has_public_url(prompt):
             return 'url'
         if self.server == 'office' and not applicable('office', prompt):
             return 'path'

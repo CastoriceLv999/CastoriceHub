@@ -42,6 +42,8 @@ A public checkout builds **Lite** with initials. **Full** uses the same code and
 
 ## Integration and maintenance
 
+- [Visible browser, playback verification and MD handlers](docs/visible-browser.md)
+
 - [Setup, model providers and operation](docs/standalone-hub.md) · [Agent and tool guide](docs/agent-guide.md)
 - [Adaptive routing and privacy](docs/adaptive-routing.md) · [Team profiles and task recovery](docs/team-protocol.md)
 - [Signing, lifecycle and SDK integration](docs/hub-service.md) · [App pairing](docs/local-pairing.md)

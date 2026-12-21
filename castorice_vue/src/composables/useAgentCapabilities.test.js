@@ -30,7 +30,7 @@ test('capabilities override static choices and explain missing dependencies', ()
 })
 
 test('MCP tools require the full registered profile and reflect saved switches', () => {
-  const profile = { tools: ['mcp_read', 'mcp_click', 'mcp_refresh'].map(name => ({ name, available: true })) }
+  const profile = { tools: ['mcp_read', 'mcp_click', 'mcp_refresh', 'mcp_browser'].map(name => ({ name, available: true })) }
   assert.equal(choiceAvailable('playwright', 'local', profile), true)
   assert.equal(choiceAvailable('windows', 'local', profile), false)
   assert.equal(choiceAvailable('playwright', 'local'), false)

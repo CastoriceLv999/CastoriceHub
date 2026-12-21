@@ -1334,7 +1334,7 @@ if os.name == 'nt':
     agent_local_tools += (host_code_tool(), *mcp_tools(mcp_hub))
 # Videos still rendering when their turn ends, or when the backend stops, are stored with the turn later.
 agent_video_tasks = VideoTasks(agent_services, agent_log)
-hub_service.background = lambda: bool(mcp_hub.installing or mcp_hub.active or agent_video_tasks.following)
+hub_service.background = lambda: bool(mcp_hub.installing or mcp_hub.active or mcp_hub.visible.active or agent_video_tasks.following)
 # Read-only file access: granted folders open at once, other locations ask the user first, and
 # "Always allow" adds the folder to the settings. The settings file itself stays unreadable.
 agent_file_tools = file_tools(lambda: configuration.value['folders'], extract_agent_file, protected=(configuration.path,),

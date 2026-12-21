@@ -35,6 +35,15 @@
           {{ busy === item.id ? '正在连接…' : '测试连接' }}
         </button>
       </div>
+      <div v-if="item.id === 'playwright' && item.browser" class="browser-profile">
+        <strong>Hub 专用浏览器</strong>
+        <p>在专用窗口中自行登录，后续任务可复用登录状态。关闭窗口会保留数据，清除会退出所有专用窗口中的账号。个人浏览器不受影响。</p>
+        <div class="status">
+          <span>{{ item.browser.busy ? '正在执行' : item.browser.open ? '会话已启动' : item.browser.saved ? '已保留配置' : '尚无配置' }}</span>
+          <button type="button" :disabled="!!busy || !item.browser.open" @click="profile('close')">关闭专用窗口</button>
+          <button type="button" :disabled="!!busy || item.browser.busy || !item.browser.saved" @click="profile('clear')">清除专用数据</button>
+        </div>
+      </div>
       <p v-if="feedback[item.id]" role="status">{{ feedback[item.id] }}</p>
       <p v-if="!!modelValue[item.id] !== item.enabled && !offline">保存设置后生效。</p>
       <McpInstallControl v-if="item.package_source" :item="item" :disabled="locked || !!busy" :installing="installing" @manage="manage" />
@@ -80,6 +89,24 @@ async function load() {
     if (request === sequence) error.value = e.message
   } finally {
     if (!closed && request === sequence) timer = setTimeout(load, installing.value ? 900 : 6000)
+  }
+}
+async function profile(action) {
+  const clear = action === 'clear'
+  if (!window.confirm(clear ? '关闭 Hub 专用窗口并删除其登录信息、历史记录和站点数据？此操作无法撤销。' : '关闭 Hub 专用窗口并停止当前播放？')) return
+  busy.value = 'profile'
+  operationError.value = ''
+  try {
+    await settingsRequest('/mcp/playwright/profile', {
+      method: 'POST', headers: { 'X-Castorice-Settings': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify(clear ? { action, confirm: 'clear-hub-profile' } : { action }),
+    })
+    feedback.value.playwright = clear ? '已清除专用浏览器数据。' : '已关闭专用窗口。'
+    await load()
+  } catch (e) {
+    operationError.value = e.message
+  } finally {
+    busy.value = ''
   }
 }
 async function manage(item, cancel) {

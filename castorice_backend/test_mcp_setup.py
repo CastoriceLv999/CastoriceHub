@@ -78,6 +78,24 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(turn.decide(event.approval_id, True))
         return await collect(turn, decide), requests
 
+    async def test_visible_browser_manual_opt_in_is_single_turn(self):
+        self.hub.servers['playwright'] = FakeServer('playwright')
+        plan = replace(self.plan('mcp_browser', prompt='帮我搜索并播放大侦探11季第六案'), browser_only=True)
+        turn, model = self.turn(plan)
+        events, prompts = await self.execute(turn, decline='mcp_browser')
+        self.assertEqual(prompts, ['mcp_activate', 'mcp_browser'], events)
+        self.assertFalse(model.requests)
+        self.assertFalse(self.cfg.value['routing']['mcp'])
+        self.assertFalse(self.hub.visible.active)
+        self.install.assert_not_called()
+
+    async def test_browser_missing_can_install_without_a_supplied_url(self):
+        plan = replace(self.plan('mcp_browser', prompt='播放大侦探11季第六案'), browser_only=True)
+        result = await plan.classify()
+        self.assertEqual(result.needs[0]['input'],'')
+        self.assertEqual(plan.setup(plan,result).names,('mcp_browser',))
+        self.classify.assert_not_called()
+
     async def test_one_turn_one_classification_one_action_two_distinct_approvals(self):
         turn, model = self.turn()
         events, prompts = await self.execute(turn)

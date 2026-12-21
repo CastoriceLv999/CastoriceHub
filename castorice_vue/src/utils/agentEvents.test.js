@@ -273,7 +273,7 @@ test('slash commands are read from the start of a message', () => {
   assert.deepEqual(toolsFor('filesystem'), ['mcp_file_info', 'mcp_file_tail'])
   assert.deepEqual(toolsFor('office'), ['mcp_office'])
   assert.deepEqual(toolsFor('git'), ['mcp_git_log', 'mcp_git_branches'])
-  assert.deepEqual(toolsFor('playwright'), ['mcp_read', 'mcp_refresh', 'mcp_click'])
+  assert.deepEqual(toolsFor('playwright'), ['mcp_read', 'mcp_refresh', 'mcp_click', 'mcp_browser'])
   assert.deepEqual(toolsFor('windows'), ['mcp_displays', 'mcp_desktop', 'mcp_switch'])
   assert.deepEqual(slashCommandHints('/S'), ['search'])
   assert.deepEqual(slashCommandHints('/search '), [])

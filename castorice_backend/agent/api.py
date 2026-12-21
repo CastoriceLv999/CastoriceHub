@@ -52,6 +52,7 @@ from .capabilities import CapabilityRegistry, TEAM_TOOLS
 from .desktop import close_request
 from .skills import SkillLibrary
 from .routing import Router, MAX_PROMPT
+from .browser_intent import automation, goal as browser_goal
 from .intent_rank import Ranker
 from .tool_catalog import catalog as intent_catalog
 from .app_dispatch import AppPolicy, dependencies
@@ -292,6 +293,26 @@ def agent_router(
             if video_query(prompt) or official_account(prompt):
                 raise HTTPException(400, agent_text(req.lang, 'auto.offline'))
         selected_names = snapshot.browser_selection(req.tools) if audience == 'native' else None if automatic else req.tools
+        # A host with a visible surface owns its actions. Only select the separate Hub
+        # window before dispatch, and only from the current grant-filtered snapshot.
+        offered = set(channel.agreement.accepted) if channel else set()
+        wanted = browser_goal(prompt)
+        declared = wanted and (
+            ('browser.open' in offered and wanted.action in ('open', 'watch', 'play') and (wanted.url or wanted.query))
+            or ('browser.media' in offered and not wanted.query and not wanted.url)
+            or ('browser.interact' in offered and wanted.action in ('click', 'key', 'type')))
+        manual_browser = bool(selected_names and 'mcp_browser' in selected_names
+                              and set(selected_names) <= {'mcp_browser','mcp_read','mcp_click','mcp_refresh'})
+        browser_request = (not compatibility and not group and not explicit and not attachments and not sources
+                           and not route.get('offline') and wanted and not (official_account(prompt) or video_query(prompt))
+                           and (manual_browser or (selected_names is None and automation(prompt)
+                                and (route.get('routing') or {}).get('enabled') is True)))
+        browser_entry = snapshot.entries.get('mcp_browser')
+        use_browser = bool(browser_request and not declared and browser_entry
+                           and browser_entry.reason in ('', 'runtime_missing')
+                           and (manual_browser or automatic or audience == 'native'))
+        if use_browser or (declared and manual_browser):
+            selected_names = []
         if schedule and local and not schedule['local_tools'] and selected_names is None:
             selected_names = []
         if automatic and requested_language(prompt) and 'run_host_code' not in snapshot.available:
@@ -350,7 +371,7 @@ def agent_router(
             history, attachments, images = [], [], []
         if scoped is not None and any(tool.name not in scoped for tool in tools):
             raise HTTPException(403, '所选工具或其依赖未获授权')
-        if channel:
+        if channel and not use_browser:
             if audience not in ('md', 'paired') or compatibility or not planning.validate_local(route):
                 raise HTTPException(403, '宿主工具仅限已配对的本机模型请求')
             if any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools):
@@ -405,7 +426,16 @@ def agent_router(
             raise HTTPException(400, agent_text(req.lang, 'skills.unavailable'))
         router = None
         policy = route.get('routing') or {}
-        if (mode and local and not channel and ((audience == 'native' and req.tools is None) or automatic) and not explicit
+        if use_browser and skills and not code_info and not coordination:
+            def browser_catalog(view):
+                enabled = manual_browser or (route.get('routing') or {}).get('mcp') is True
+                return tuple(i for i in intent_catalog(view, req.lang, auto_mcp=enabled) if i.name == 'mcp_browser')
+            recommendation = browser_catalog(snapshot)
+            router = Router(route.get('base_url',''), route.get('model',''), prompt, (), skills, (),
+                            (browser_entry.spec,), browser_only=True, current=pinned, recommendations=recommendation,
+                            refresh=lambda: browser_catalog(center.resolve(route, audience, grants=scoped)),
+                            setup=setup if not app_policy or app_policy.setup or browser_entry.reason == '' else None)
+        elif (mode and local and not channel and ((audience == 'native' and req.tools is None) or automatic) and not explicit
                 and skills and not coordination and policy.get('enabled') is True
                 and len(prompt) <= MAX_PROMPT and (len(tools) > 1 or (automatic and any(
                     n.startswith('mcp_') for n in scoped)))
@@ -472,6 +502,7 @@ def agent_router(
                            approved_tools=carried.approved_tools, session_state=carried.session_state,
                            conversation_id=conversation_id, team=group, coordination=coordination,
                            cloud_preview=cloud_preview, cloud_guard=cloud_guard, code_info=code_info,
+                           browser_owner=app_policy.pairing_id if app_policy else 'native',
                            skills=skills, router=router, app_guard=app_policy.current if app_policy else None,
                            schedule=schedule, inference_model=route.get('model', ''),
                            cloud_results=cloud_only and not compatibility,

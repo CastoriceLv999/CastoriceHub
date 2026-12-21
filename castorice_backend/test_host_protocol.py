@@ -74,6 +74,60 @@ class HostTests(unittest.TestCase):
     def receipt(self, claim, output, status='completed'):
         return {**self.body['host'], 'permit': claim['permit'], 'status': status, 'output': output}
 
+    def test_visible_browser_watch_uses_receipts_without_a_model(self):
+        self.body['messages'][0]['content'] = '帮我搜索并播放大侦探11季第六案'
+        self.body['tools'] = ['web_search']
+        self.bind('browser.search', 'browser.open', 'browser.media')
+        with self.run_stream() as response:
+            events = stream(response)
+            path = self.next_call(events)
+            claimed = self.claim(path)
+            self.assertIn('06案', claimed['arguments']['query'])
+            target = 'https://www.mgtv.com/b/123/456.html'
+            sources = [{'title':'大侦探 第十一季 第六集', 'url': URL + 'other'},
+                       {'title':'大侦探 第十一季 06案（上）', 'url': target}]
+            self.post(path + '/result', self.receipt(claimed, {'sources':sources})).raise_for_status()
+            path = self.next_call(events)
+            claimed = self.claim(path)
+            self.assertEqual(claimed['arguments'], {'url':target})
+            self.post(path + '/result', self.receipt(claimed, dict(url=target, visible=True))).raise_for_status()
+            path = self.next_call(events)
+            claimed = self.claim(path)
+            self.assertEqual(claimed['arguments'], {'url':target, 'action':'play'})
+            receipt = dict(url=target, visible=True, playback='playing', before_ms=500, after_ms=500, fullscreen=False)
+            self.assertEqual(self.post(path + '/result', self.receipt(claimed, receipt)).status_code, 422)
+            receipt['after_ms'] = 1350
+            self.post(path + '/result', self.receipt(claimed, receipt)).raise_for_status()
+            self.assertIn('进度已推进', str(list(events)))
+        self.assertFalse(self.fake.requests)
+
+    def test_host_does_not_claim_open_means_playback(self):
+        self.body['messages'][0]['content'] = '播放 ' + URL
+        self.bind('browser.open')
+        with self.run_stream() as response:
+            events = stream(response)
+            path = self.next_call(events)
+            claimed = self.claim(path)
+            self.post(path + '/result', self.receipt(claimed, dict(url=URL, visible=True))).raise_for_status()
+            self.assertIn('未确认播放', str(list(events)))
+        self.assertFalse(self.fake.requests)
+
+    def test_host_search_input_and_background_refusal(self):
+        self.body['messages'][0]['content'] = '在 ' + URL + ' 搜索科学'
+        self.bind('browser.interact')
+        with self.run_stream() as response:
+            events = stream(response)
+            path = self.next_call(events)
+            claimed = self.claim(path)
+            self.assertEqual(claimed['arguments'], dict(url=URL, action='type', text='科学'))
+            self.post(path + '/result', self.receipt(claimed, dict(url=URL, visible=True))).raise_for_status()
+            self.assertNotIn('host.call', str(list(events)))
+        self.assertFalse(self.fake.requests)
+        accepted, rejected = negotiate(Offer.model_validate(self.offer('browser.interact','browser.media', browser='background')),
+                                         {grant(k) for k in CATALOG}, self.route)
+        self.assertEqual(accepted, [])
+        self.assertEqual(set(rejected.values()), {'browser_unavailable'})
+
     def test_discovery_and_background_policy(self):
         caps = self.c.get(ROOT + '/capabilities', headers=self.headers).raise_for_status().json()
         self.assertEqual(caps['protocol'], 1)

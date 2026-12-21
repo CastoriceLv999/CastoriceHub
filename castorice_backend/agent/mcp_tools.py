@@ -6,7 +6,7 @@ import ctypes
 import re
 from pathlib import Path
 from urllib.parse import urljoin
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -192,6 +192,11 @@ def mcp_tools(hub: MCPHub) -> tuple[ToolSpec, ...]:
         citation = context.cite(Source('document', title=path.name, quote=str(path)))
         return {'path': str(path), 'cite': citation, 'text': value, 'possibly_truncated': len(value) >= MAX_TEXT}
 
+    from .browser_control import run_browser, summary
+
+    async def visible(context, args):
+        return await run_browser(hub, context)
+
     def make(server, key, zh, en, parameters, description, handler=None):
         async def run(context, args):
             if context.turn_state.get('mcp.declined'):
@@ -218,6 +223,11 @@ def mcp_tools(hub: MCPHub) -> tuple[ToolSpec, ...]:
                                 tool=labels[lang]), output=data))
 
     return (
+        replace(make('playwright', 'browser', '可见浏览器与播放', 'Visible browser and playback', Empty,
+                     'Perform only the explicit visible browser task in the current request. No arguments. '
+                     'Never infer playback from navigation.', visible),
+                instructions=lambda lang: 'The dedicated visible profile retains logins. Only playing confirms progress.',
+                timeout=145, render=lambda data, args, lang: Rendered(summary(data, lang), output=data)),
         make('playwright', 'read', '浏览器读取网页', 'Read in browser', Navigate,
              'Read a public HTTPS page in an isolated browser. Use the exact URL supplied by the user.', navigate),
         make('playwright', 'refresh', '更新页面快照', 'Refresh page snapshot', Empty,

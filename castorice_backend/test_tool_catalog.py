@@ -178,7 +178,7 @@ class RankingTests(unittest.IsolatedAsyncioTestCase):
         tools = services()
         extra = replace(tools[0], server='custom:unknown', name='ext_dummy__call')
         items = intent_list((*tools, extra), managed=managed)
-        self.assertEqual(len(items), 14)
+        self.assertEqual(len(items), 15)
         self.assertFalse(any(i.server.startswith('custom:') for i in items))
         for key, state in [('office', 'installing'), ('time', 'configure')]:
             rows = requirements([i for i in items if i.server == key], 'task')
@@ -203,7 +203,7 @@ class CatalogApi(unittest.TestCase):
                 with TestClient(app) as client:
                     path = '/api/v1/agent'
                     before = client.get(path + '/capabilities').json()
-                    self.assertEqual(len(before['intent_catalog']), 11)
+                    self.assertEqual(len(before['intent_catalog']), 12)
                     self.assertFalse(any(t['available'] for t in before['tools'] if t.get('server')))
                     response = client.post(path, json={'messages': [{'role': 'user', 'content': '我的显示器分辨率'}]})
                     response.raise_for_status()

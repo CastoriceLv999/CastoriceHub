@@ -18,6 +18,8 @@ def settings_router(config, assets, invalidate, mcp_hub=None, custom_mcp=None, i
         try:
             yield
         finally:
+            if mcp_hub is not None:
+                await mcp_hub.visible.close()
             if custom_mcp is not None:
                 await custom_mcp.close()
             if installer is not None:
@@ -82,6 +84,26 @@ def settings_router(config, assets, invalidate, mcp_hub=None, custom_mcp=None, i
         if installer is not None:
             return installer.inventory()
         return {'servers': mcp_hub.inventory() if mcp_hub else []}
+
+    @router.post('/mcp/playwright/profile')
+    async def browser_profile(request: Request):
+        from agent.mcp_bridge import BridgeError
+        guard(request)
+        if (not mcp_hub or request.headers.get('x-castorice-settings') != '1'
+                or request.headers.get('authorization') or request.headers.get('sec-fetch-site') == 'cross-site'):
+            raise HTTPException(403, '请通过中枢设置管理专用浏览器')
+        body = await request.json()
+        win = mcp_hub.visible
+        try:
+            if body == {'action':'close'}:
+                await win.close()
+            elif body == {'action':'clear', 'confirm': 'clear-hub-profile'}:
+                await win.clear()
+            else:
+                raise HTTPException(400, '请确认操作')
+        except (BridgeError, OSError):
+            raise HTTPException(409, '专用浏览器正在使用或目录不可用，请关闭窗口后重试') from None
+        return win.inventory()
 
     @router.post('/mcp/{key}/install', status_code=202)
     async def install_mcp(key: str, request: Request):

@@ -109,7 +109,8 @@ class Installer:
         (self.addons if key in ADDONS else self.hub.servers)[key] = server
 
     def active(self, key):
-        return (int(key in self.hub.checking) + sum(c.server.key == key for c in self.hub.active)
+        return (int(key == 'playwright' and (self.hub.visible.active or self.hub.visible.lock.locked()))
+                + int(key in self.hub.checking) + sum(c.server.key == key for c in self.hub.active)
                 + sum(k == key for k in self.sessions.values()))
 
     def inventory(self):

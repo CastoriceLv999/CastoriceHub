@@ -86,6 +86,7 @@ from .skills import Selection
 from .routing import Router
 from .tool_catalog import advice
 from .mcp_bridge import close_sessions
+from .browser_intent import goal as browser_goal, candidates, search_phrase
 from .mcp_paths import applicable
 from .mcp_tools import MCPTool
 from .host_tools import ClientTool, direct_navigation
@@ -325,6 +326,7 @@ class Turn:
         skills: Selection | None = None,
         router: Router | None = None,
         app_guard: Callable[[], bool] | None = None,
+        browser_owner: str = 'native',
         cloud_results: bool = False,
         cloud_destination: str = '',
         schedule: dict | None = None,
@@ -369,6 +371,7 @@ class Turn:
         self._steps: dict[str, _Step] = {}
         self._declined: set[str] = set()
         self._tool_state: dict[str, Any] = {}
+        self._browser_owner = browser_owner
         self._app_guard = app_guard
         self._cloud_results = cloud_results
         self._cloud_destination = cloud_destination or 'qwen4-35b-a3b · dashscope.aliyuncs.com'
@@ -565,6 +568,14 @@ class Turn:
                 if self._cancel_requested:
                     raise RunCancelled('Capability request cancelled')
                 yield ev.TextDelta(text=self._direct_reply)
+            elif ('mcp_browser' in self._tools and not self._team and not self._sources
+                  and not self._steering and not self._attachments and browser_goal(question)):
+                self._last_request = True
+                async with aclosing(self._direct_step(self._tools['mcp_browser'], {})) as stream:
+                    async for event in stream:
+                        yield event
+                        if isinstance(event, ev.StepEnd):
+                            yield ev.TextDelta(text=event.summary)
             elif auto_host and host.auto_language not in host.languages:
                 self._last_request = True
                 yield ev.TextDelta(text=text(self._lang, 'code.undetected', languages=host.auto_language))
@@ -576,6 +587,13 @@ class Turn:
                         yield event
                         if isinstance(event, ev.StepEnd):
                             yield ev.TextDelta(text=event.summary)
+            elif (not self._team and not self._steering and not self._attachments and not self._sources
+                  and not isinstance(search, VideoSearch) and (goal := browser_goal(question))
+                  and self._host_can_handle(goal)):
+                self._last_request = True
+                async with aclosing(self._host_browser(goal)) as stream:
+                    async for event in stream:
+                        yield event
             elif (isinstance(self._tools.get('host_browser_open'), ClientTool) and not self._team
                   and not self._steering and (url := direct_navigation(question))):
                 self._last_request = True
@@ -703,7 +721,8 @@ class Turn:
             return
         # A folder, browser or desktop operation has not run yet. Keep this same turn and request ID.
         try:
-            stages = ('install', 'activate') if setup.activation else ('install',)
+            stages = (('activate',) if getattr(setup, 'activate_only', False) else
+                      ('install', 'activate') if setup.activation else ('install',))
             for stage in stages:
                 if self._cancel_requested:
                     raise RunCancelled('Setup cancelled')
@@ -774,7 +793,8 @@ class Turn:
             declined = sid in self._declined
             key = {'host_browser_open': 'step.declined', 'mcp_install': 'setup.install_declined', 'mcp_activate': 'setup.activate_declined',
                    'close_app': 'close.declined', 'run_host_code': 'step.declined',
-                   'mcp_office': 'step.declined'}.get(spec.name, 'bili.declined')
+                   'mcp_office': 'step.declined'}.get(spec.name, 'step.declined' if spec.name.startswith(
+                        ('mcp_', 'host_')) else 'bili.declined')
             reason = text(self._lang, key) if declined else exc.message
             self._steps.pop(sid)
             yield ev.StepEnd(step_id=sid, status='declined' if declined else 'failed',
@@ -787,6 +807,72 @@ class Turn:
         rendered = self._rendered.pop(sid)
         for event in self._finish(sid, self._steps.pop(sid), rendered):
             yield event
+
+    def _host_can_handle(self, goal):
+        if goal.action in ('click', 'type', 'key'):
+            name = 'host_browser_interact'
+        elif goal.action == 'watch' or goal.action == 'play' and goal.url:
+            name = 'host_browser_open'
+        elif goal.action in ('play', 'pause', 'status', 'fullscreen', 'exit_fullscreen'):
+            name = 'host_browser_media'
+        else:
+            return False
+        return isinstance(self._tools.get(name), ClientTool)
+
+    async def _host_browser(self, goal):
+        from .browser_control import summary
+        zh = self._lang == 'zh-CN'
+        url = goal.url
+        if goal.action == 'watch':
+            search = self._tools.get('host_browser_search') or self._tools.get('web_search')
+            if not search or search.native:
+                yield ev.TextDelta(text='请授权网页搜索或提供视频链接。' if zh else 'Grant web search or supply a video link.')
+                return
+            async with aclosing(self._direct_step(search, {'query':search_phrase(goal)})) as stream:
+                async for event in stream:
+                    yield event
+            if event.status != 'completed':
+                yield ev.TextDelta(text=event.summary)
+                return
+            rows = self._tool_state.get('host.search') or (event.output or {}).get('sources', [])
+            hits = candidates(goal.query, rows)
+            if not hits:
+                yield ev.TextDelta(text='没有找到标题和编号都匹配的正片，未打开网页。' if zh else 'No matching title and episode. No navigation.')
+                return
+            url = hits[0]['url']
+            self._tool_state['host.title'] = hits[0]['title']
+        if goal.action in ('click', 'type', 'key'):
+            spec = self._tools['host_browser_interact']
+            async with aclosing(self._direct_step(spec, dict(url=url, action=goal.action, text=goal.query))) as stream:
+                async for event in stream:
+                    yield event
+            yield ev.TextDelta(text=event.summary)
+            return
+        if url:
+            async with aclosing(self._direct_step(self._tools['host_browser_open'], {'url':url})) as stream:
+                async for event in stream:
+                    yield event
+            if event.status != 'completed':
+                yield ev.TextDelta(text=event.summary)
+                return
+            if (event.output or {}).get('playback') == 'playing':
+                yield ev.TextDelta(text=event.summary)
+                return
+        media = self._tools.get('host_browser_media')
+        if not media:
+            yield ev.TextDelta(text=summary({'state':'opened'}, self._lang))
+            return
+        action = 'play' if goal.action == 'watch' else goal.action
+        async with aclosing(self._direct_step(media, {'action':action, 'url':url or None})) as stream:
+            async for event in stream:
+                yield event
+        if event.status != 'completed':
+            yield ev.TextDelta(text=event.summary)
+            return
+        output = event.output or {}
+        state = output.get('playback', 'unknown')
+        yield ev.TextDelta(text=summary(dict(state='opened' if state=='unknown' else state, action=action,
+                                             fullscreen=output.get('fullscreen')), self._lang))
 
     async def _open_video(self, search: VideoSearch) -> AsyncIterator[ev._Event]:
         """Pass an exact search result to the approved browser. Report only its receipt."""
@@ -1354,6 +1440,10 @@ class Turn:
                                             or self._tool_state.get('cloud.withheld')))):
             self._declined.add(ctx.tool_call_id or '')
             raise ToolFailed(text(self._lang, 'tool.declined'))
+        if isinstance(spec, MCPTool) and spec.name == 'mcp_browser':
+            self._tool_state['browser.owner'] = self._browser_owner
+            self._tool_state['browser.guard'] = lambda: not self._cancel_requested and (
+                not self._app_guard or self._app_guard())
         if isinstance(spec, ClientTool):
             self._tool_state['host.web_sources'] = {
                 source.url for source in self._citation_sources.values()

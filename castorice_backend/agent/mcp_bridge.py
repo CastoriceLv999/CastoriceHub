@@ -138,14 +138,27 @@ class Server:
         return False
 
     @asynccontextmanager
-    async def connect(self, url: httpx.URL | None, *, target: Path | None = None):
+    async def connect(self, url: httpx.URL | None, *, target: Path | None = None, visible=None):
         from mcp.client.session import ClientSession
         from mcp.client.stdio import StdioServerParameters, stdio_client
 
         if not self.installed():
             raise BridgeError('missing')
         with tempfile.TemporaryDirectory(prefix='castorice-mcp-', ignore_cleanup_errors=True) as folder:
-            if self.key == 'playwright':
+            if self.key == 'playwright' and visible:
+                profile, proxy = visible
+                config = Path(folder) / 'visible.json'
+                config.write_text(json.dumps({
+                    'browser': {'browserName': 'chromium', 'isolated': False, 'userDataDir': str(profile),
+                        'launchOptions': {'executablePath': str(self.browser), 'headless': False,
+                            'chromiumSandbox': True, 'proxy': {'server': proxy, 'bypass': '<-loopback>'},
+                            'args': ['--disable-background-networking', '--disable-sync', '--disable-extensions',
+                                     '--disable-quic', '--disable-notifications', '--disable-features=msEdgeFirstRunExperience',
+                                     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']},
+                        'contextOptions': {'acceptDownloads': False, 'permissions': [], 'serviceWorkers': 'block'}},
+                    'timeouts': {'navigation': 22000, 'action': 6000}}), encoding='utf-8')
+                args = [str(self.entry), '--config', str(config), '--output-dir', folder]
+            elif self.key == 'playwright':
                 args = [str(self.entry), '--isolated', '--headless', '--output-dir', folder]
                 if url:
                     config = Path(folder) / 'browser.json'
@@ -306,6 +319,8 @@ class Connection:
 class MCPHub:
     def __init__(self, data_dir: Path, enabled: Callable[[str], bool]):
         root = data_dir / '.mcp' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2] / '.mcp'
+        from .browser_session import VisibleSession
+        self.visible = VisibleSession(data_dir)
         self.root = root
         self.servers = servers(root)
         self.enabled = enabled
@@ -321,11 +336,20 @@ class MCPHub:
         return scoped
 
     def inventory(self) -> list[dict]:
-        return [dict(id=key, title=TITLES[key], version=VERSIONS[key], installed=server.installed(),
+        rows = [dict(id=key, title=TITLES[key], version=VERSIONS[key], installed=server.installed(),
                      enabled=self.enabled(key), methods=list(PROFILES[key]), description=GUIDE[key][0], example=GUIDE[key][1])
                 for key, server in self.servers.items()]
 
+        for row in rows:
+            if row['id'] == 'playwright':
+                row.update(browser=self.visible.inventory(),
+                           description='公开网页可隔离读取。搜索、点击和播放使用独立可见窗口，保留专用登录状态。',
+                           example='/playwright 帮我搜索并播放大侦探11季第六案')
+        return rows
+
     def revoke(self):
+        if not self.enabled('playwright'):
+            self.visible.invalidate()
         for key, task in list(self.checking.items()):
             if not self.enabled(key):
                 task.cancel()

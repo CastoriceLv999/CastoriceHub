@@ -1,5 +1,7 @@
 # Castorice host protocol v1
 
+Hub 1.3 adds optional [visible browser interaction and playback receipts](visible-browser.md) to protocol v1.
+
 For operations executed on the hub, see [application tool dispatch](application-dispatch.md).
 The visible host browser takes priority over the hub's default browser when negotiated.
 

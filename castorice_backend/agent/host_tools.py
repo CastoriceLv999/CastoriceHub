@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import AfterValidator, Field
 
+from .browser_intent import goal
 from .host_protocol import Channel, HostCall, Offer, Receipt, TTL, VERSION
 from .mcp_bridge import BridgeError, public_url
 from .mcp_tools import supplied_urls
@@ -73,6 +74,23 @@ class Opened(Target):
     playback: Literal['unknown', 'playing', 'paused'] = 'unknown'
 
 
+class MediaAction(StrictBody):
+    action: Literal['play','pause','status','fullscreen','exit_fullscreen']
+    url: Url | None = None
+
+
+class MediaReceipt(Opened):
+    playback: Literal['unknown','playing','paused','waiting','blocked','missing','ended','error']
+    before_ms: int = Field(ge=0, le=2**53-1)
+    after_ms: int = Field(ge=0, le=2**53-1)
+    fullscreen: bool
+
+
+class Interaction(Target):
+    action: Literal['click','type','key']
+    text: Annotated[str, Field(max_length=96), AfterValidator(_plain)]
+
+
 class Selection(StrictBody):
     title: Title
     text: str = Field(min_length=1, max_length=12000)
@@ -116,6 +134,10 @@ CATALOG = {
         'Read a public page in the client browser using an exact user URL or a returned link.', replaces='web_extract'),
     'browser.click': Capability('内置浏览器访问链接', 'Follow host link', Click, Opened,
         'Follow a same-site link by its exact ref from the latest browser read. Do not guess refs.', True),
+    'browser.media': Capability('内置浏览器视频控制', 'Control visible video', MediaAction, MediaReceipt,
+        'Perform only an explicitly requested video action in the current visible page and sample playback.', True),
+    'browser.interact': Capability('内置浏览器网页操作', 'Interact with a visible page', Interaction, Opened,
+        'Perform the exact user-requested search submission, labelled click or navigation key on a supplied URL.', True),
     'document.selection': Capability('读取当前选区', 'Read selection', Empty, Selection,
         'Read only the current pinned document selection. Prefer supplied evidence when sufficient.'),
     'document.propose': Capability('预览选区修改', 'Preview selection edit', Proposal, Preview,
@@ -196,6 +218,18 @@ def direct_navigation(prompt):
 
 
 def _arguments(channel, key, context, params):
+    if key in ('browser.media', 'browser.interact'):
+        g = goal(channel.question)
+        if not g:
+            raise ToolError(text(context.lang, 'host.target'))
+        if key == 'browser.interact':
+            if (g.url, g.query, g.action) != (params.url, params.text, params.action):
+                raise ToolError(text(context.lang, 'host.target'))
+        else:
+            expected = 'play' if g.action == 'watch' else g.action
+            url = context.turn_state.get('host.opened') if g.action == 'watch' else g.url
+            if params.action != expected or (g.action == 'watch' and not url) or params.url != (url or None):
+                raise ToolError(text(context.lang, 'host.target'))
     if isinstance(params, Target):
         allowed = set(channel.urls)
         for raw in [*supplied_urls(channel.question), *context.turn_state.get('bili.destinations', {}),
@@ -226,12 +260,16 @@ def _adapter(channel: Channel, key):
         body = json.dumps(args, ensure_ascii=False, separators=(',', ':'))
         if len(preview) + len(body) > 1950:
             raise ToolError(text(context.lang, 'host.large'))
+        if key == 'browser.open' and context.turn_state.get('host.title'):
+            preview += '\n' + context.turn_state['host.title']
         if args:
             preview += '\n' + body
 
         def validate(value):
             result = spec.output.model_validate(value, strict=True)
-            if isinstance(result, Target) and result.url != args['url']:
+            if isinstance(result, MediaReceipt) and result.playback == 'playing' and result.after_ms <= result.before_ms:
+                raise ValueError('Playback did not advance')
+            if isinstance(result, Target) and args.get('url') and result.url != args['url']:
                 raise ValueError('Destination changed')
             return result
 
@@ -242,6 +280,7 @@ def _adapter(channel: Channel, key):
                 context.turn_state['host.stopped'] = True
         data = result.model_dump()
         if isinstance(result, Results):
+            context.turn_state['host.search'] = data['sources']
             for link in data['sources']:
                 channel.urls.add(link['url'])
                 link['cite'] = context.cite(Source('web', title=link['title'], url=link['url']))
@@ -257,12 +296,14 @@ def _adapter(channel: Channel, key):
         elif isinstance(result, Selection):
             data['cite'] = context.cite(Source('document', title=result.title))
         elif isinstance(result, Opened):
+            if key == 'browser.open':
+                context.turn_state['host.opened'] = result.url
             channel.links.clear()
         return {'call_id': call_id, 'capability': key, **data}
 
     def render(data, args, lang):
         # Keep document text and private playback metadata out of the expanded step receipt.
-        receipt = {k: data[k] for k in ('capability', 'call_id', 'visible', 'playback', 'state', 'shown') if k in data}
+        receipt = {k: data[k] for k in ('capability', 'call_id', 'visible', 'playback', 'state', 'shown', 'fullscreen') if k in data}
         label = text(lang, 'host.done', task=labels[lang])
         if data.get('visible'):
             label = text(lang, 'host.visible')

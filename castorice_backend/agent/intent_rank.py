@@ -18,6 +18,7 @@ DESCRIPTIONS = {
     'mcp_displays': '查询本机显示器数量、分辨率、缩放和屏幕布局 | monitors, resolution, scaling',
     'mcp_desktop': '列出当前打开的应用和可见窗口标题，不截屏 | list visible windows',
     'mcp_switch': '切换到已打开的窗口，置于前台 | focus existing window',
+    'mcp_browser': '专用可见浏览器搜索、输入、点击、播放视频、暂停和检查播放进度 | visible browser and media',
     'mcp_read': '隔离浏览器渲染 HTTPS 动态页面、读取快照 | render dynamic web page',
     'mcp_click': '进入指定 HTTPS 网页点击链接或按钮并读取结果 | click a web control',
     'mcp_refresh': '重新读取已访问的浏览器页面快照 | refresh browser snapshot',

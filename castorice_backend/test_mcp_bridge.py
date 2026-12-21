@@ -73,7 +73,8 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
     def test_native_explicit_only_and_offline_block(self):
         registry = CapabilityRegistry(self.tools, self.tools)
         snap = registry.resolve(LOCAL)
-        self.assertEqual(len(snap.available), 11)
+        self.assertEqual(len(snap.available), 12)
+        self.assertIn('mcp_browser', snap.available)
         self.assertTrue(all(row['confirmation'] == 'each' and not row['default'] for row in snap.public('zh-CN')))
         self.assertFalse(_select_tools(snap.registry, None, [], prompt='read a page'))
         for audience in ('md', 'compat', 'team'):

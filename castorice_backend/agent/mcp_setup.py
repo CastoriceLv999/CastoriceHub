@@ -25,6 +25,7 @@ class Setup:
     generation: str = ''
     tools: tuple[MCPTool, ...] = ()
     expired: bool = False
+    activate_only: bool = False
 
     @property
     def installer(self):
@@ -123,7 +124,9 @@ def plan_setup(services, router, result):
         return None
     row, = result.needs
     key = row['server']
-    if (key not in CATALOG or row['state'] not in ('missing', 'missing_disabled') or row['input']
+    activate_only = (getattr(router, 'browser_only', False) and row['state'] == 'manual'
+                     and key == 'playwright' and row['tools'] == ['mcp_browser'])
+    if (key not in CATALOG or (not activate_only and row['state'] not in ('missing', 'missing_disabled')) or row['input']
             or row['version'] != VERSIONS[key]):
         return None
     names = set(row['tools'])
@@ -143,4 +146,4 @@ def plan_setup(services, router, result):
         return services.config.value['revision'] == revision and router.current()
     return Setup(services, key, tuple(t.name for t in selected), tuple(t.title for t in selected),
                  VERSIONS[key], row['state'] == 'missing_disabled' or key in ADDONS, current,
-                 generation=services.installer.generations.get(key, ''))
+                 generation=services.installer.generations.get(key, ''), activate_only=activate_only)

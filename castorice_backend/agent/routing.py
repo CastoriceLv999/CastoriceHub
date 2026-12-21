@@ -58,12 +58,16 @@ class Router:
     ranker: Ranker | None = None
     refresh: Callable[[], tuple[Intent, ...]] | None = None
     setup: Callable | None = None
+    browser_only: bool = False
 
     def candidates(self) -> dict[str, ToolSpec]:
         # No model-selected host execution, arbitrary program exits or cloud-only commands.
         valid = {t.name: t for t in self.tools if t.default and not t.native and not isinstance(t, MCPTool)
                  and t.name not in ('run_host_code', 'close_app', 'run_code')}
         for tool in self.optional:
+            if tool.name == 'mcp_browser':
+                # Only the deterministic branch can select the profile with saved logins.
+                continue
             if tool.server.startswith('custom:'):
                 continue
             if not applicable(tool.server, self.prompt):
@@ -185,6 +189,13 @@ class Router:
         return Result('tools', selected, matched)
 
     async def classify(self) -> Result:
+        if self.browser_only:
+            selected = next((item for item in self.recommendations if item.name == 'mcp_browser'), None)
+            available = next((item for item in self.optional if item.name == 'mcp_browser'), None)
+            if selected and selected.state == 'available' and available and available.enabled() and available.ready():
+                return Result('tools', (available,), self.selection)
+            return Result('needs_tool', (), self.selection, needs=requirements([selected], self.prompt)
+                          if selected else (), resumable=True)
         candidates = self.candidates()
         if (not candidates and not self.recommendations) or not validate_local(
                 {'provider': 'ollama', 'base_url': self.base_url, 'model': self.model}):
