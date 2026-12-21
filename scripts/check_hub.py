@@ -82,7 +82,11 @@ def run():
                 assert '<div id="app"' in http.get('/').raise_for_status().text
                 before = get('/api/hub/status')
                 identity = get('/api/v1/host/discovery')
-                assert command('start') == a and get('/api/hub/status') == before
+                assert command('start') == a
+                after = get('/api/hub/status')
+                # Starting the CLI can cross a one-second boundary on a cold machine.
+                assert after.pop('idle_seconds') >= before.pop('idle_seconds') >= 0
+                assert after == before, (before, after)
                 assert command('restart')['ready']
                 assert before['instance'] != get('/api/hub/status')['instance']
                 assert identity == get('/api/v1/host/discovery')
