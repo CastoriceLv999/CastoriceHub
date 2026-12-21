@@ -20,9 +20,17 @@ try {
     # Pydantic AI and several of its dependencies read their own package metadata when imported.
     $monty = Join-Path $root '.venv\Scripts\monty.exe'
     if (-not (Test-Path -LiteralPath $monty)) { throw 'Missing Python sandbox. Run scripts\setup.ps1.' }
-    $pyInstallerArguments = @('-m', 'PyInstaller', '--noconfirm', '--onedir', '--name', 'CastoriceHub', '--distpath', 'desktop-build', '--workpath', 'desktop-build/work', '--paths', 'castorice_backend', '--collect-data', 'jieba', '--recursive-copy-metadata', 'pydantic_ai_slim', '--recursive-copy-metadata', 'mcp', '--collect-data', 'jsonschema_specifications', '--add-data', "$root\castorice_backend\skills;skills", '--add-binary', "$monty;.") + $exclude + @('--exclude-module', 'cv2', '--specpath', 'desktop-build', 'desktop/hub_entry.py')
+    $pyInstallerArguments = @('-m', 'PyInstaller', '--clean', '--noconfirm', '--onedir', '--name', 'CastoriceHub', '--distpath', 'desktop-build', '--workpath', 'desktop-build/work', '--paths', 'castorice_backend', '--collect-data', 'jieba', '--recursive-copy-metadata', 'pydantic_ai_slim', '--recursive-copy-metadata', 'mcp', '--collect-data', 'jsonschema_specifications', '--add-data', "$root\castorice_backend\skills;skills", '--add-binary', "$monty;.") + $exclude + @('--exclude-module', 'cv2', '--specpath', 'desktop-build', 'desktop/hub_entry.py')
     $name = 'CastoriceHub'
-    Invoke-Native $python $pyInstallerArguments 'Backend build failed'
+    # A source edit during an earlier build can leave a stale PYZ newer than
+    # the sources. Clean only this build's cache, never the user's global cache.
+    $previousCache = $env:PYINSTALLER_CONFIG_DIR
+    try {
+        $env:PYINSTALLER_CONFIG_DIR = Join-Path $root 'desktop-build\pyinstaller-cache'
+        Invoke-Native $python $pyInstallerArguments 'Backend build failed'
+    } finally {
+        $env:PYINSTALLER_CONFIG_DIR = $previousCache
+    }
     # The runtime installer only accepts the fixed profiles and locked dependencies shipped here.
     $locks = Join-Path $root "desktop-build\$name\_internal\mcp-locks"
     New-Item -ItemType Directory -Force -Path (Join-Path $locks 'filesystem') | Out-Null
