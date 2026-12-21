@@ -1,5 +1,7 @@
 # Local discovery and application pairing v1
 
+See [common permissions and client scopes](common-permissions.md) for the optional Hub 1.5 policy.
+
 This is the optional first-connection protocol for native applications
 running on the same Windows computer as Castorice Agent. It borrows the
 short-code review model from [Jellyfin Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/)

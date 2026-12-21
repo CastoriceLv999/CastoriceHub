@@ -1,4 +1,6 @@
-# Castorice Hub Go SDK · 1.4.0
+# Castorice Hub Go SDK · 1.5.0
+
+[CommonGrants, PlanCommon, PlanChat and access notices](../../docs/common-permissions.md)
 
 [Native video sessions and MD migration](../../docs/native-video.md)
 

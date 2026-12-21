@@ -6,6 +6,7 @@ import hmac
 import json
 import re
 import sqlite3
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from .capabilities import CapabilityRegistry, EXTERNAL_TOOLS, OFFLINE, PUBLIC, S
 from .app_dispatch import AppDecision, AppPolicy, approval_rows, app_catalog, check_app_grants, dependencies
 from . import host_tools
 from .pairing import Pairings
+from . import common_access as common
 from .team_profiles import mount_profiles
 from .team_feed import PROTOCOL as TEAM_PROTOCOL, Timeline, mount_team
 from .service import Service, PROTOCOL as SERVICE_PROTOCOL
@@ -98,12 +100,24 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
     pairings = Pairings(db)
     service = service or Service()
     agreements: dict[str, Negotiations] = {}
+    # One short-lived, non-executable suggestion per pairing. Never save the prompt.
+    suggestions = {}
+
+    def notices():
+        for key, row in list(suggestions.items()):
+            if row['until'] <= time.monotonic():
+                suggestions.pop(key, None)
+        return [dict(pairing_id=k, revision=v['revision'], tools=v['tools'])
+                for k,v in suggestions.items()]
 
     def namespace_for(state):
         return agreements.setdefault(state['generation'], Negotiations())
 
     def invalidate(generation):
         service.invalidate(generation)
+        for key, row in list(suggestions.items()):
+            if row['generation'] == generation:
+                suggestions.pop(key, None)
         previous = agreements.pop(generation, None)
         if previous:
             previous.clear()
@@ -201,19 +215,26 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         check_app_grants(center, names, host_grants, check_tools)
 
     pairings.mount(router, local_only, settings_page, validate_app, invalidate,
-                   lambda: sum(len(j.reviews) for j in active.values()), service.count)
+                   lambda: sum(len(j.reviews) for j in active.values()) + len(notices()), service.count)
 
     @router.get('/api/settings/clients/catalog')
     async def permissions(request: Request):
         settings_page(request)
         await refresh()
         route = runtime('agent')
-        return JSONResponse({'tools': app_catalog(center, route), 'model': route['model']}, headers=HEADERS)
+        return JSONResponse({'tools': app_catalog(center, route), 'model': route['model'],
+                             'profiles': common.PROFILES}, headers=HEADERS)
 
     @router.get('/api/settings/clients/reviews')
     async def pending(request: Request):
         settings_page(request)
-        return JSONResponse({'reviews': approval_rows(active)}, headers=HEADERS)
+        return JSONResponse({'reviews': approval_rows(active), 'suggestions': notices()}, headers=HEADERS)
+
+    @router.post('/api/settings/clients/{pairing_id}/dismiss')
+    async def dismiss(pairing_id: str, request: Request):
+        settings_page(request)
+        suggestions.pop(pairing_id, None)
+        return JSONResponse({'ok': True}, headers=HEADERS)
 
     @router.post('/api/settings/clients/reviews/{key}/{approval_id}')
     async def review(key: str, approval_id: str, request: Request):
@@ -407,6 +428,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
         fingerprint = digest([namespace, body.model_dump(exclude=excluded), chat.model if chat else None])
+        # An omitted auto scope is distinguishable from an intentionally empty list.
+        omitted = body.dispatch == 'auto' and 'tools' not in body.model_fields_set
+        if omitted:
+            fingerprint = digest([fingerprint, 'auto-omitted'])
         generation = state['generation']
         conflict(key, generation, fingerprint, location)
         await refresh()
@@ -416,6 +441,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if body.route_id != route['route_id']:
             raise HTTPException(409, {'code': 'route_changed'})
         allowed = set(route['tools'])
+        selected = list(body.tools)
         policy = None
         if not chat and 'pairing_id' in state.keys():
             def authorized():
@@ -425,13 +451,27 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 latest = runtime('agent')
                 return all(latest.get(k) == snapshot.get(k) for k in (
                     'provider', 'model', 'base_url', 'mode', 'offline', 'routing', 'review'))
-            policy = AppPolicy(state['client_id'], state['pairing_id'], body.dispatch == 'auto', frozenset(body.tools),
-                               SETUP_GRANT in json.loads(state['tools']), authorized)
-            if policy.auto:
-                allowed = set(route['dispatch']['auto_tools'])
+            auto = body.dispatch == 'auto'
+            grants = set(json.loads(state['tools']))
+            notice, direct = None, ''
+            if auto:
+                dispatch = route['dispatch']
+                allowed = set(dispatch['auto_tools'])
+                # Do not infer an action from a document, host operation or earlier conversation.
+                intent = None if body.context or body.host else common.intent(body.messages[-1].content)
+                if omitted and dispatch['common_defaults'] and intent:
+                    selected = [name for name in dispatch['common_tools'] if name in intent.needs]
+                if intent and (omitted or selected) and not any(
+                        name.startswith(('mcp_', 'ext_')) for name in selected):
+                    notice = common.check(intent, grants, allowed, selected, body.lang)
+                    if (not notice and intent.app and 'launch_app' in selected
+                            and (omitted or len(selected) > 1 or '桌面' in body.messages[-1].content)):
+                        direct = intent.app
+            policy = AppPolicy(state['client_id'], state['pairing_id'], auto, frozenset(selected),
+                               SETUP_GRANT in grants, authorized, notice, direct)
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})
-        if not set(body.tools) <= allowed:
+        if not set(selected) <= allowed:
             raise HTTPException(403, '工具未授权或与当前模型不兼容')
         negotiations = namespace_for(state)
         agreement = negotiations.require(body, generation)
@@ -446,7 +486,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if agreement:
             identity.extend([agreement.offer.client_id, agreement.offer.instance_id])
         session = 'md_' + digest(identity)
-        req = TurnRequest(messages=[m.model_dump() for m in body.messages], tools=body.tools,
+        req = TurnRequest(messages=[m.model_dump() for m in body.messages], tools=selected,
                           conversation_id=session, thinking=body.thinking, lang=body.lang)
         turn, prompt, files, model = await prepare(req, sources=tuple(c.source() for c in body.context),
                                                    allowed=allowed, route_snapshot=snapshot, compatibility=chat is not None,
@@ -464,6 +504,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         except sqlite3.IntegrityError:
             conflict(key, generation, fingerprint, location)
             raise
+        if policy and policy.notice and policy.notice.reason == 'permission_required':
+            suggestions[policy.pairing_id] = dict(generation=generation, revision=state['revision'],
+                                                   tools=policy.notice.tools, until=time.monotonic() + 300)
         if agreement:
             negotiations.offers.pop(agreement.binding.agreement_id, None)
         job = active[key] = Running(turn, record, run_events(turn, record, external=True), generation,

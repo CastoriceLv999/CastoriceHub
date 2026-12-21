@@ -324,6 +324,8 @@ class Turn:
         cloud_preview: str = '',
         cloud_guard: Callable[[], bool] | None = None,
         code_info: str = '',
+        access_notice: dict | None = None,
+        direct_app: str = '',
         skills: Selection | None = None,
         router: Router | None = None,
         app_guard: Callable[[], bool] | None = None,
@@ -342,6 +344,8 @@ class Turn:
         self._cloud_preview = cloud_preview
         self._cloud_guard = cloud_guard
         self._direct_reply = code_info
+        self._access_notice = access_notice
+        self._direct_app = direct_app
         self._skills = skills
         self._router = router
         self._private_pass = False
@@ -575,7 +579,20 @@ class Turn:
                 self._last_request = True
                 if self._cancel_requested:
                     raise RunCancelled('Capability request cancelled')
+                if self._access_notice:
+                    sid = 'permission_' + uuid.uuid4().hex
+                    label = '检查工具权限' if self._lang == 'zh-CN' else 'Check tool access'
+                    yield ev.StepStart(step_id=sid, tool='tool_access', label=label)
+                    yield ev.StepEnd(step_id=sid, status='completed', summary=self._direct_reply,
+                                     output=self._access_notice)
                 yield ev.TextDelta(text=self._direct_reply)
+            elif self._direct_app and not self._steering and self._app_guard and not self._sources:
+                self._last_request = True
+                async with aclosing(self._direct_step(self._tools['launch_app'], {'name': self._direct_app})) as stream:
+                    async for event in stream:
+                        yield event
+                        if isinstance(event, ev.StepEnd):
+                            yield ev.TextDelta(text=event.summary)
             elif (not self._team and not self._steering and not self._attachments and not self._sources
                   and (account := official_account(question))
                   and (isinstance(search, OfficialSearch) or 'host_video_latest' in self._tools
@@ -810,7 +827,7 @@ class Turn:
         except ToolFailed as exc:
             declined = sid in self._declined
             key = {'host_browser_open': 'step.declined', 'mcp_install': 'setup.install_declined', 'mcp_activate': 'setup.activate_declined',
-                   'close_app': 'close.declined', 'run_host_code': 'step.declined',
+                   'close_app': 'close.declined', 'launch_app': 'step.declined', 'run_host_code': 'step.declined',
                    'mcp_office': 'step.declined'}.get(spec.name, 'step.declined' if spec.name.startswith(
                         ('mcp_', 'host_')) else 'bili.declined')
             reason = text(self._lang, key) if declined else exc.message

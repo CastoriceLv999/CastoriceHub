@@ -397,13 +397,19 @@ def agent_router(
             if any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools):
                 raise HTTPException(400, '本机执行、退出应用或 MCP 必须与宿主操作分开发送')
             tools = bind_host(channel, tools, prompt)
-        code_info = ''
+        notice = app_policy.notice if app_policy else None
+        direct_app = (app_policy.direct_app if app_policy and automatic and not channel
+                      and any(t.name == 'launch_app' for t in tools) else '')
+        if direct_app:
+            tools = [t for t in tools if t.name == 'launch_app']
+            history = []
+        code_info = notice.message if notice else ''
         if audience == 'native' and not explicit and (not attachments or req.current_files == []):
             code_info = library.answer(prompt, snapshot.available, req.lang, disabled)
             if not code_info and req.tools is None:
                 code_info = snapshot.answer(prompt, req.lang)
         thinking = req.thinking
-        if code_info:
+        if code_info or direct_app:
             thinking = False
         elif local:
             capabilities = route.get('_capabilities') or await inspect_local(route)
@@ -495,7 +501,7 @@ def agent_router(
             notes += '\n' + agent_text(req.lang, 'auto.boundary' if route.get('offline') else 'public.boundary')
         if cloud_only:
             notes += '\n' + agent_text(req.lang, 'cloud.boundary', destination=planning.disclosure(route)['execution']['destination'])
-            if remote and not code_info:
+            if remote and not code_info and not direct_app:
                 preview = {'prompt': prompt}
                 if history:
                     preview['history'] = history
@@ -522,6 +528,7 @@ def agent_router(
                            approved_tools=carried.approved_tools, session_state=carried.session_state,
                            conversation_id=conversation_id, team=group, coordination=coordination,
                            cloud_preview=cloud_preview, cloud_guard=cloud_guard, code_info=code_info,
+                           access_notice=notice.public() if notice else None, direct_app=direct_app,
                            browser_owner=app_policy.pairing_id if app_policy else 'native',
                            skills=skills, router=router, app_guard=app_policy.current if app_policy else None,
                            schedule=schedule, inference_model=route.get('model', ''),

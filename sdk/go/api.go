@@ -27,9 +27,11 @@ type Capabilities struct {
 		ApprovalRequired                               bool `json:"approval_required"`
 	}
 	Dispatch struct {
-		Version       int
-		Auto          []string        `json:"auto_tools"`
-		IntentCatalog json.RawMessage `json:"intent_catalog"`
+		Version        int
+		Auto           []string        `json:"auto_tools"`
+		Common         []string        `json:"common_tools"`
+		CommonDefaults bool            `json:"common_defaults"`
+		IntentCatalog  json.RawMessage `json:"intent_catalog"`
 	}
 	ToolInfo map[string]json.RawMessage `json:"tool_info"`
 	Service  struct{ Version int }      `json:"service_protocol"`
@@ -163,17 +165,18 @@ type Excerpt struct {
 	Page  int    `json:"page,omitempty"`
 }
 type Turn struct {
-	ID       string    `json:"request_id"`
-	Route    string    `json:"route_id"`
-	Space    string    `json:"space_id"`
-	Session  string    `json:"session_id"`
-	Dispatch string    `json:"dispatch,omitempty"`
-	Tools    []string  `json:"tools,omitempty"`
-	Messages []Message `json:"messages"`
-	Context  []Excerpt `json:"context,omitempty"`
-	Thinking bool      `json:"thinking"`
-	Language string    `json:"lang"`
-	Host     *Binding  `json:"host,omitempty"`
+	explainMissing bool
+	ID             string    `json:"request_id"`
+	Route          string    `json:"route_id"`
+	Space          string    `json:"space_id"`
+	Session        string    `json:"session_id"`
+	Dispatch       string    `json:"dispatch,omitempty"`
+	Tools          []string  `json:"tools,omitempty"`
+	Messages       []Message `json:"messages"`
+	Context        []Excerpt `json:"context,omitempty"`
+	Thinking       bool      `json:"thinking"`
+	Language       string    `json:"lang"`
+	Host           *Binding  `json:"host,omitempty"`
 }
 
 func (cap Capabilities) Plan(space, session, prompt, dispatch string, tools ...string) (Turn, error) {
@@ -227,6 +230,7 @@ func (c *Client) stream(ctx context.Context, path string, body any, cursor strin
 	if kind != "text/event-stream" {
 		return ErrProtocol
 	}
+	steps := make(map[string]string)
 	scanner := bufio.NewScanner(res.Body)
 	scanner.Buffer(make([]byte, 16384), 4<<20)
 	for scanner.Scan() {
@@ -237,6 +241,17 @@ func (c *Client) stream(ctx context.Context, path string, body any, cursor strin
 		var event Event
 		if json.Unmarshal([]byte(val), &event) != nil || event.Type == "" {
 			return ErrProtocol
+		}
+		// step.end carries only step_id on the wire. Attach the name from
+		// the matching start for SDK consumers, keeping Raw unchanged.
+		if event.StepID != "" {
+			switch event.Type {
+			case "step.start":
+				steps[event.StepID] = event.Tool
+			case "step.end":
+				event.Tool = steps[event.StepID]
+				delete(steps, event.StepID)
+			}
 		}
 		event.Raw = json.RawMessage(val)
 		if e = emit(event); e != nil {

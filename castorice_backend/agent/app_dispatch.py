@@ -7,7 +7,7 @@ from typing import Callable
 from fastapi import HTTPException
 from pydantic import Field
 
-from . import host_tools
+from . import host_tools, common_access as common
 from .capabilities import APP_ACTIONS, SETUP_GRANT, hub_review
 from .mcp_tools import MCPTool
 from .md_protocol import StrictBody
@@ -44,12 +44,14 @@ def app_catalog(center, route):
                                  (name.startswith('mcp_') and row['reason'] in ('runtime_missing', 'disabled')))
     rows.append(dict(name=SETUP_GRANT, title='申请安装已授权的内置 MCP', requires=[], review_at='hub',
                      available=validate_local(route) and not route.get('offline')))
+    rows.append(dict(name=common.DEFAULTS, title='自动模式未指定工具时使用常用权限', requires=[],
+                     available=True, policy=True))
     return rows + host_tools.settings_rows(route)
 
 
 def check_app_grants(center, names, host_grants, legacy_check):
     allowed = center.application_tools()
-    if len(names) != len(set(names)) or not set(names) <= set(allowed) | host_grants | {SETUP_GRANT}:
+    if len(names) != len(set(names)) or not set(names) <= set(allowed) | host_grants | {SETUP_GRANT, common.DEFAULTS}:
         raise HTTPException(422, '应用请求了未知或重复的工具权限')
     legacy_check([n for n in names if n in center.md_catalog or n in host_grants])
     for name in names:
@@ -65,6 +67,8 @@ class AppPolicy:
     requested: frozenset[str]
     setup: bool
     current: Callable[[], bool]
+    notice: common.Notice | None = None
+    direct_app: str = ''
 
     @staticmethod
     def describe(snapshot, route, grants):
@@ -74,7 +78,10 @@ class AppPolicy:
             snapshot, 'zh-CN', auto_mcp=routing.get('mcp') is True)
         ordinary = [t.name for t in snapshot.registry if not isinstance(t, MCPTool)
                     and (t.default or t.name in APP_ACTIONS) and not t.native]
-        return {'version': 1, 'auto_tools': sorted(set(ordinary) | {i.name for i in intents}),
+        auto = sorted(set(ordinary) | {i.name for i in intents})
+        return {'version': 1, 'auto_tools': auto,
+                'common_tools': [name for name in common.COMMON if name in auto],
+                'common_defaults': common.DEFAULTS in grants,
                 'semantic': enabled, 'mcp_setup': bool(SETUP_GRANT in grants and intents),
                 'intent_catalog': [i.public() for i in intents],
                 'languages': snapshot.languages() if 'run_host_code' in snapshot.available else []}

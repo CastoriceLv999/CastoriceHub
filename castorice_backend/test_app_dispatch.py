@@ -107,6 +107,90 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(seen[-1]['type'], 'message.end')
         return seen
 
+    def auto_request(self, auth, prompt='帮我打开桌面的云原神'):
+        data = dict(self.body(auth, prompt), dispatch='auto')
+        data.pop('tools')
+        return data
+
+    def test_auto_common_desktop_requires_real_approval_once(self):
+        self.app('Genshin.exe')
+        self.apps[0] = replace(self.apps[0], name='云·原神')
+        with self.server() as c:
+            _, auth = self.pair('castorice-md', 'allow_common_defaults', 'launch_app', 'search_apps')
+            cap = self.caps(auth)['dispatch']
+            self.assertTrue(cap['common_defaults'])
+            self.assertNotIn('allow_common_defaults',cap['auto_tools'])
+            self.assertEqual(set(cap['common_tools']),{'launch_app','search_apps'})
+            for yes in (False, True):
+                body=self.auto_request(auth)
+                cards=[]
+                def decide(row,url):
+                    cards.append(row['tool'])
+                    self.assertEqual(self.sent,[])
+                    self.assertIn('云·原神',row['summary'])
+                    return dict(approved=yes)
+                events=self.send(auth,body,decide)
+                self.assertEqual(cards,['launch_app'],events)
+                self.assertEqual(len(self.sent),int(yes))
+                self.assertEqual(c.post(md.TURNS,headers=auth,json=body).status_code,409)
+            self.assertFalse(self.allow.called)
+            self.assertFalse(self.remember.called)
+            self.assertFalse(self.fake.requests)
+
+    def test_permission_prompt_then_grant_requires_fresh_turn(self):
+        with self.server() as c:
+            link, auth=self.pair('demo')
+            body=self.auto_request(auth)
+            events=self.send(auth,body,lambda *_: self.fail('no tool may run'))
+            result=next(x['output'] for x in events if x['type']=='step.end')
+            self.assertEqual(result['reason'],'permission_required')
+            self.assertEqual(result['tools'],['launch_app'])
+            self.assertFalse(self.fake.requests)
+            path=hp.CLIENTS+'/reviews'
+            def pending():
+                return c.get(path,headers=self.ui).raise_for_status().json()['suggestions']
+            self.assertEqual(pending(),[dict(pairing_id=link.pairing_id,revision=1,tools=['launch_app'])])
+            self.assertNotIn('云原神',str(pending()))
+            dismiss=hp.CLIENTS+'/'+link.pairing_id+'/dismiss'
+            self.assertEqual(c.post(dismiss,headers=auth).status_code,403)
+            c.post(dismiss,headers=self.ui).raise_for_status()
+            self.assertFalse(pending())
+            self.send(auth,self.auto_request(auth),lambda *_: self.fail('unexpected approval'))
+            self.assertTrue(pending())
+            c.put(hp.CLIENTS+'/'+link.pairing_id,headers=self.ui,json=dict(revision=1,tools=['launch_app'])).raise_for_status()
+            self.assertFalse(pending())
+            self.assertEqual(c.post(md.TURNS,headers=auth,json=body).status_code,409)
+            next_turn=self.auto_request(auth)
+            events=self.send(auth,next_turn,lambda *_: self.fail('not opted in'))
+            self.assertIn('not_selected',str(events))
+            self.assertFalse(self.sent or self.fake.requests)
+
+    def test_default_profile_preserves_explicit_empty_scope_and_excerpts(self):
+        with self.server():
+            _,auth=self.pair('md-limited','launch_app','allow_common_defaults')
+            for kw in [dict(tools=[]),dict(dispatch='explicit'),dict(dispatch='explicit',tools=[]),
+                       dict(context=[dict(id='doc',title='test',text='open')])]:
+                self.fake.responses=[answer('ok')]
+                self.fake.requests.clear()
+                events=self.send(auth,dict(self.auto_request(auth),**kw),lambda *_: self.fail('unexpected approval'))
+                self.assertEqual(events[-1]['status'],'completed',events)
+                self.assertFalse(self.fake.requests[0]['body'].get('tools'))
+                self.assertNotIn('tool_access',str(events))
+            self.assertFalse(self.sent)
+
+    def test_defaults_never_include_other_grants_or_cross_pairings(self):
+        with self.server() as c:
+            _, a=self.pair('alpha','launch_app','close_app','run_host_code','allow_common_defaults')
+            _, b=self.pair('beta','search_apps')
+            self.assertEqual(self.caps(a)['dispatch']['common_tools'],['launch_app'])
+            self.assertFalse(self.caps(b)['dispatch']['common_defaults'])
+            for auth,q,why in [(a,'退出微信','not_selected'),(b,'帮我打开桌面的云原神','permission_required')]:
+                events=self.send(auth,self.auto_request(auth,q),lambda *_: self.fail('no access'))
+                self.assertIn(why,str(events))
+            self.assertFalse(self.fake.requests)
+            self.assertFalse(self.sent)
+            self.assertEqual(c.get(hp.CLIENTS+'/reviews',headers=self.ui).json()['suggestions'][0]['tools'],['launch_app'])
+
     def test_legacy_and_ungranted_actions_are_denied(self):
         with self.server() as client:
             self.assertEqual(self.configure('launch_app').status_code, 422)
