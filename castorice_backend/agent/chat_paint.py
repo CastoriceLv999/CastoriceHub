@@ -24,18 +24,23 @@ def font(px, bold):
     raise OSError('No system font available')
 
 
-def paint(view, pixel_width, scale, theme, hover='', opacity=255):
+def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None):
     """Return a premultiplied-ready RGBA image and a pixel hit map."""
     slot = view.slot
-    width = pixel_width / scale
+    # Keep the protocol's original seat. Fully transparent pixels outside
+    # the compact surface don't take part in Win32 hit testing.
+    width = min(300, pixel_width / scale - 32)
     height = view.height
     dark = theme == 'dark'
-    fg, muted = ('#F5F7FF', '#C6D5F5') if dark else ('#152843', '#415984')
-    soft = '#445781' if dark else '#D6E5FF'
+    fg, muted = ('#FAFAFC', '#C2C5CF') if dark else ('#20232D', '#555D6D')
+    soft = '#464955' if dark else '#E5E8EF'
+    accent = '#C3CEFF' if dark else '#465992'
+    warning = '#FFD191' if dark else '#865011'
+    rule = (127, 132, 152, 104) if dark else (169, 177, 193, 108)
     top, bottom = (
-        ((49, 66, 101, 248), (26, 36, 61, 245)) if dark else ((247, 251, 255, 250), (224, 234, 252, 248))
+        ((51, 53, 61, 185), (34, 37, 45, 198)) if dark else ((255, 255, 255, 218), (245, 246, 249, 205))
     )
-    factor = max(1, round(2 / scale))
+    factor = max(1, round(3 / scale))
     s = factor * scale
 
     def p(x):
@@ -51,10 +56,15 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255):
         [tuple(round(a + (b - a) * y / size[1]) for a, b in zip(top, bottom)) for y in range(size[1])]
     )
     mask = Image.new('L', size)
-    ImageDraw.Draw(mask).rounded_rectangle(rect(0, 0, width, height), p(16), fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle(rect(0, 0, width, height), p(12), fill=255)
     image.paste(gradient.resize(size), (0, 0), mask)
     d = ImageDraw.Draw(image)
-    d.rounded_rectangle(rect(0, 0, width, height), p(16), outline='#819AC5' if dark else '#A0BCE6', width=p(1))
+    d.rounded_rectangle(
+        rect(0, 0, width, height),
+        p(12),
+        outline=(140, 145, 161, 94) if dark else (155, 165, 181, 85),
+        width=p(1),
+    )
     hits = {}
 
     def box(x, y, w, h, r, fill, outline=None):
@@ -85,26 +95,51 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255):
             fill = soft
         if fill or edge:
             box(x, y, w, h, 9, fill, edge)
-        text(x + w / 2, y + h / 2, label, sz, fg, True, True)
+        text(x + w / 2, y + h / 2, label, sz, fg if hover == key else muted, False, True)
 
     multi = len(slot.targets) > 1
     selected = slot.targets[view.index or 0]
     name = selected[0] if not multi or view.index is not None else '请选择启动目标'
-    box(14, 14, 42, 42, 12, '#516DA3' if dark else '#D0DEFA', '#91ACE2')
-    # Small outlined window and outward launch arrow.
-    line([(38, 29), (26, 29), (26, 44), (42, 44), (42, 36)], fg, 1.8)
-    line([(33, 37), (45, 25), (38, 25)], fg, 1.8)
-    line([(45, 25), (45, 32)], fg, 1.8)
-    text(66, 23, '请求启动应用' if not slot.provisional else '申请授权并启动', 12, muted)
-    text(66, 45, name, 16, fg, True, limit=width - 169)
-    if not multi or view.index is not None:
-        btn('detail', width - 98, 20, 54, 31, '收起' if view.detail else '详情', sz=12)
-    hit('close', width - 41, 20, 30, 30)
+
+    def draw_app(target, x, y, side):
+        art = icon_for(target) if target and icon_for else None
+        if art is not None:
+            dim = p(side)
+            image.alpha_composite(art.resize((dim, dim), Image.Resampling.LANCZOS), (p(x), p(y)))
+            return
+        # A small neutral window glyph is reserved for unresolved/missing icons.
+        box(x, y, side, side, side * 0.28, soft)
+
+        def stroke(points):
+            line([(x + a * side / 40, y + b * side / 40) for a, b in points], muted, max(1.15, side / 24))
+
+        stroke([(22, 11), (10, 11), (10, 30), (29, 30), (29, 19)])
+        stroke([(18, 22), (30, 10), (23, 10)])
+        stroke([(30, 10), (30, 17)])
+
+    resolved = not multi or view.index is not None
+    draw_app(selected if resolved else None, 12, 12, 31)
+    text(52, 18, name, 14, fg, True, limit=width - 139 if resolved else width - 90)
+    subtitle = '申请授权并启动' if slot.provisional else '请求启动应用'
+    if not resolved:
+        subtitle = f'找到 {len(slot.targets)} 个匹配应用'
+    if view.always:
+        subtitle = '仅此配对 · 当前版本'
+    text(52, 36, subtitle, 11, warning if view.always else muted, limit=width - 137)
+    if resolved:
+        dx = width - 83
+        hit('detail', dx, 13, 47, 28)
+        if hover == 'detail':
+            box(dx, 13, 47, 28, 7, soft)
+        text(dx + 17, 27, '收起' if view.detail else '详情', 11, muted, center=True)
+        v = -1 if view.detail else 1
+        line([(dx + 32, 27 - 1.7 * v), (dx + 35.5, 27 + 1.7 * v), (dx + 39, 27 - 1.7 * v)], muted, 1.25)
+    hit('close', width - 35, 13, 27, 28)
     if hover == 'close':
-        box(width - 41, 20, 30, 30, 8, soft)
-    line([(width - 31, 30), (width - 21, 40)])
-    line([(width - 31, 40), (width - 21, 30)])
-    y = 64
+        box(width - 35, 13, 27, 28, 7, soft)
+    line([(width - 25.5, 23), (width - 17.5, 31)], muted, 1.25)
+    line([(width - 25.5, 31), (width - 17.5, 23)], muted, 1.25)
+    y = 51
     if multi:
         page = (view.index or 0) // 2 if view.detail else view.page
         page = min(page, (len(slot.targets) - 1) // 2)
@@ -115,8 +150,13 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255):
             hit(key, 14, yy, width - 28, 38)
             if view.index == idx or hover == key:
                 box(14, yy, width - 28, 38, 7, soft)
-            text(21, yy + 11, ('● ' if idx == view.index else '○ ') + title, 12, fg, True, limit=width - 43)
-            text(36, yy + 28, path, 11, muted, limit=width - 61)
+            draw_app((title, path), 21, yy + 6, 26)
+            text(56, yy + 11, title, 12, fg, True, limit=width - 102)
+            text(56, yy + 27, path, 11, muted, limit=width - 102)
+            cx = width - 32
+            d.ellipse(rect(cx - 7, yy + 12, 14, 14), outline=accent if view.index == idx else muted, width=p(1))
+            if view.index == idx:
+                d.ellipse(rect(cx - 4, yy + 15, 8, 8), fill=accent)
         if len(slot.targets) > 2 and not view.detail:
             if page:
                 btn('prev', 14, y + 81, 60, 28, '上一页', sz=12)
@@ -129,7 +169,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255):
         # Wrap every character, including unbroken paths. Paginate without eliding.
         flow = []
         face = font(p(12), False)
-        for value in (slot.footer, '目标路径  ' + selected[1]):
+        for value in ('启动目标  ' + selected[0], '目标路径  ' + selected[1], slot.footer):
             current = ''
             for char in value:
                 if current and face.getlength(current + char) > p(width - 34):
@@ -148,53 +188,80 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255):
             if page + 1 < pages:
                 btn('next', width - 74, y + 81, 60, 28, '下一页', sz=12)
     elif view.menu:
-        box(14, y, width - 28, 107, 12, '#26375A' if dark else '#F6FAFF', '#718BB6')
+        mw = min(225, width - 24)
+        mx = width - 12 - mw
+        box(mx, y, mw, 82, 9, '#23262E' if dark else '#FFFFFF', rule)
         for i, key in enumerate(('once', 'always')):
-            yy = y + 5 + 48 * i
-            hit(key, 19, yy, width - 38, 48)
+            yy = y + 4 + 37 * i
+            hit(key, mx + 4, yy, mw - 8, 37)
             checked = view.always == bool(i)
             if checked or hover == key:
-                box(19, yy, width - 38, 48, 9, soft)
+                fill = soft if not checked else ('#373F54' if dark else '#EAF0FF')
+                if checked and i:
+                    fill = '#504133' if dark else '#FFF1DB'
+                box(mx + 4, yy, mw - 8, 37, 6, fill)
             if checked:
-                line([(29, yy + 23), (33, yy + 27), (40, yy + 18)], fg, 1.8)
-            text(49, yy + 14, '始终允许该应用' if i else '仅允许本次', 13, fg, True)
-            text(49, yy + 33, '只记住此配对和当前程序版本' if i else '下次仍需确认', 12, muted)
+                line(
+                    [(mx + 12, yy + 18), (mx + 15, yy + 21), (mx + 22, yy + 14)], warning if i else accent, 1.55
+                )
+            text(mx + 30, yy + 11, '始终允许该应用' if i else '仅允许本次', 12, fg, True)
+            text(
+                mx + 30,
+                yy + 26,
+                '仅此配对和当前版本，可在 Hub 撤销' if i else '下次启动仍需确认',
+                10,
+                muted,
+                limit=mw - 37,
+            )
 
-    y = height - 53
-    line([(15, y - 13), (width - 15, y - 13)], '#586E92' if dark else '#B5CBEA', 1)
+    y = height - 42
     line(
-        [(16, y + 13), (22, y + 10), (28, y + 13), (27, y + 21), (22, y + 26), (17, y + 21), (16, y + 13)],
+        [
+            (13, y + 11),
+            (19, y + 8),
+            (25, y + 11),
+            (24, y + 17),
+            (22, y + 20),
+            (19, y + 22),
+            (16, y + 20),
+            (14, y + 17),
+            (13, y + 11),
+        ],
         muted,
+        1.2,
     )
-    text(34, y + 19, 'Hub', 12, muted, True)
-    w = 147 if slot.remember else 111
-    x = width - w - 14
-    btn('deny', x - 72, y, 63, 38, '拒绝', edge='#7D96B9')
+    line([(16, y + 15), (18.5, y + 17), (22, y + 13)], muted, 1.15)
+    w = 126 if slot.remember else 95
+    x = width - w - 12
+    brand = 'Castorice Hub' if x >= 162 else 'Hub'
+    text(30, y + 15, brand, 11, muted)
+    btn('deny', x - 57, y, 50, 31, '拒绝', sz=12)
     disabled = multi and view.index is None or view.menu
-    fill, edge = ('#725436', '#E5BC75') if dark else ('#FFE3BB', '#AE792E')
-    if not view.always:
-        fill, edge = ('#435B91', '#9AB9F7') if dark else ('#C9DBFF', '#6589D4')
+    fill, ink = ('#BCCAFA', '#1C2646') if dark else ('#495E9D', '#FFFFFF')
+    if view.always:
+        fill, ink = ('#F7C88B', '#402B12') if dark else ('#905516', '#FFFFFF')
     if disabled:
-        fill, edge = ('#334364', '#53658B') if dark else ('#DFE6F2', '#B3C2D6')
-    if hover == 'approve' and not disabled:
-        fill = '#556CA3' if dark else '#AFCCFF'
-    box(x, y, w, 38, 10, fill, edge)
+        fill, ink = ('#41444F', '#B9BDC9') if dark else ('#DFE2E9', '#626876')
+    elif hover == 'approve':
+        fill = ('#FFDBA8' if dark else '#794309') if view.always else ('#D0DAFF' if dark else '#394E8D')
+    box(x, y, w, 31, 8, fill)
     if not disabled:
-        hit('approve', x, y, 111, 38)
-    text(
-        x + 55,
-        y + 19,
-        '始终允许该应用' if view.always else '仅允许本次',
-        13,
-        muted if disabled else fg,
-        True,
-        True,
-    )
+        hit('approve', x, y, 95, 31)
+    text(x + 47.5, y + 15.5, '始终允许该应用' if view.always else '仅允许本次', 12, ink, True, True)
     if slot.remember:
-        hit('menu', x + 111, y, 36, 38)
-        line([(x + 111, y + 6), (x + 111, y + 32)], edge, 1)
+        hit('menu', x + 95, y, 31, 31)
+        if hover == 'menu':
+            box(x + 97, y + 2, 27, 27, 6, soft)
+        edge = tuple(
+            round(a * 0.73 + b * 0.27) for a, b in zip(bytes.fromhex(fill[1:]), bytes.fromhex(ink[1:]))
+        )
+        line([(x + 95, y + 7), (x + 95, y + 24)], edge, 1)
         v = -1 if view.menu else 1
-        line([(x + 124, y + 18 - 2 * v), (x + 129, y + 18 + 3 * v), (x + 134, y + 18 - 2 * v)], fg, 1.6)
+        line(
+            [(x + 106, y + 15.5 - 2 * v), (x + 110, y + 15.5 + 2 * v), (x + 114, y + 15.5 - 2 * v)],
+            fg if hover == 'menu' else ink,
+            1.45,
+        )
     if factor > 1:
         image = image.resize((pixel_width, round(height * scale)), Image.Resampling.LANCZOS)
     if opacity < 255:

@@ -30,6 +30,8 @@ class Demo:
         self.density = lambda: get_dpi(self.hwnd) / 96
         self.scale, self.theme, self.active = 1.0, 'dark', True
         self.mode = 'chat'
+        self.width = 296
+        self.target = ('记事本', str(Path(os.environ['WINDIR']) / 'System32' / 'notepad.exe'))
         self.slot = self.surface = self.worker = None
         self.failed = None
         self.result = None
@@ -37,6 +39,8 @@ class Demo:
         self.actions.pack(fill='x', padx=15, pady=12)
         for name, fn in [
             ('新请求', self.new),
+            ('选择应用', self.select_app),
+            ('切换宽度', self.resize_card),
             ('多目标', lambda: self.new(True)),
             ('切换会话', self.switch),
             ('切换主题', self.theme_switch),
@@ -70,6 +74,21 @@ class Demo:
     def current(self):
         return self.visible() and self.active
 
+    def resize_card(self):
+        self.width = {296: 368, 368: 470, 470: 296}[self.width]
+        self.frame()
+
+    def select_app(self):
+        from tkinter.filedialog import askopenfilename
+
+        selected = askopenfilename(
+            parent=self.root, title='选择程序预览图标（不会启动）', filetypes=[('本机应用', '*.exe')]
+        )
+        if selected:
+            path = Path(selected)
+            self.target = (path.stem, str(path))
+            self.new()
+
     def new(self, multi=False):
         self.hwnd = win.ancestor(self.root.winfo_id(), 2)
         if self.worker and self.worker.is_alive():
@@ -77,9 +96,9 @@ class Demo:
             self.root.after(60, lambda: self.new(multi))
             return
         self.mode, self.result = 'chat', None
-        apps = [('云·原神', r'C:\Demo\CloudGame\Launcher.exe')]
+        apps = [self.target]
         if multi:
-            apps.append(('云·原神', r'D:\Demo\CloudGame\Launcher.exe'))
+            apps.append(('计算器', 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'))
         self.slot = Slot('preview', self, apps, '请求方  Castorice MD   ·   配对 demo0001', True)
         self.surface = Surface(self.slot)
 
@@ -135,7 +154,7 @@ class Demo:
         left = c.winfo_rootx() - self.root.winfo_rootx()
         s = min(self.density() * self.scale, (w - 44) / 310, (h - 32) / (self.slot.height + 128))
         s = max(0.75, min(s, 4.0))
-        width = min(round(470 * s), w - 40)
+        width = min(round(self.width * s), w - 40)
         x = (w - width) // 2
         y = round(97 * s)
         v = Rect(x=left, y=top, width=w, height=h)
@@ -167,8 +186,13 @@ class Demo:
         if self.mode == 'other':
             label('当前为另一会话。切回后可继续审批。', x, y)
             return
-        label('帮我打开桌面的云原神', x, round(24 * s), 16)
-        label('Castorice   /   启动应用', x, round(58 * s), 13, muted)
+        label('帮我打开' + self.target[0][:13], x, round(24 * s), 16)
+        avatar_y = round(66 * s)
+        c.create_oval(
+            x, avatar_y - round(18 * s), x + round(36 * s), avatar_y + round(18 * s), fill='#6B66A2', outline=''
+        )
+        label('C', x + round(13 * s), avatar_y, 14, 'white')
+        label('Castorice', x + round(43 * s), avatar_y, 14, muted)
         if self.result:
             choice, index = self.result
             msg = dict(
@@ -181,8 +205,8 @@ class Demo:
             label(msg + ('    目标 ' + str(index + 1) if index is not None else ''), x, y + 22)
             label('模拟结束，未启动程序，也未保存授权。', x, y + 56, 13, muted)
             return
-        label('等待授权', x, round(80 * s), 13)
-        label('独立预览  ·  不执行操作或保存授权', x, y + box.height + round(20 * s), 12, muted)
+        label('等待授权', x + round(180 * s), round(66 * s), 12, muted)
+        label(f'{self.width} DIP  ·  不执行操作或保存授权', x, y + box.height + round(20 * s), 12, muted)
 
     def pulse(self):
         self.frame()

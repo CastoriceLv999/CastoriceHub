@@ -15,7 +15,7 @@ from .md_protocol import StrictBody
 # affects the artwork and requested height only, never coordinate conversion.
 LEASE = 0.85
 SETTLE = 0.25
-HEIGHT = 136
+HEIGHT = 100
 WIDTH = 296
 MAX_WIDTH = 470
 
@@ -172,7 +172,11 @@ class Controls:
 
     @property
     def height(self):
-        return HEIGHT + (116 if len(self.slot.targets) > 1 else 0) + (114 if self.detail or self.menu else 0)
+        return (
+            HEIGHT
+            + (116 if len(self.slot.targets) > 1 else 0)
+            + (114 if self.detail else 84 if self.menu else 0)
+        )
 
     def reset_input(self, now):
         self.pressed = None

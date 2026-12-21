@@ -49,6 +49,64 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(s.commit(s.epoch, ('always', None)))
         self.assertIsNone(s.update(self.frame.model_copy(update={'seq': 6})))
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows native card')
+    def test_compact_dimensions_theme_and_menu(self):
+        from agent.chat_paint import paint
+        from agent.chat_window import Surface
+
+        self.assertEqual(self.slot.height, 100)
+        view = Controls(self.slot)
+        for width in (296, 368, 470):
+            for scale in (1.0, 1.5):
+                for theme in ('dark', 'light'):
+                    view.menu = False
+                    img, hits = paint(view, round(width * scale), scale, theme)
+                    self.assertEqual(img.height, round(100 * scale))
+                    self.assertLessEqual(img.getbbox()[2], round(min(width - 32, 300) * scale) + 3)
+                    self.assertEqual(img.getpixel((img.width - 2, img.height // 2))[3], 0)
+                    self.assertLess(img.getpixel((round(100 * scale), round(50 * scale)))[3], 235)
+                    self.assertLessEqual(hits['approve'][2], hits['menu'][0])
+                    view.menu = True
+                    expanded, items = paint(view, round(width * scale), scale, theme)
+                    self.assertEqual(expanded.height, round(184 * scale))
+                    self.assertNotIn('approve', items)
+                    self.assertLessEqual(items['once'][3], items['always'][1])
+                    self.assertAlmostEqual(items['always'][2] + 4 * scale, items['menu'][2], delta=1)
+        view.menu = False
+        view.detail = True
+        self.assertEqual(view.height, 214)
+        group = Controls(Slot('s', None, self.targets, 'demo', False))
+        self.assertEqual(group.height, 216)
+        with patch('agent.chat_window.application_icon', return_value=None) as read:
+            host = Surface(group.slot)
+            for i in (0, 1):
+                group.index = i
+                paint(group, 296, 1, 'dark', icon_for=host.icon_for)
+            self.assertEqual(read.call_count, 2)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows native card')
+    def test_icon_source_and_motion_preferences(self):
+        from agent import chat_window as ui
+
+        with patch.object(ui, 'extract') as read, patch.object(ui, 'package_icon') as package:
+            for path in ('https://example.com/app.exe', r'\\server\share\a.exe', 'Demo.lnk', 'invalid!app'):
+                self.assertIsNone(ui.application_icon(('Demo', path)))
+            read.assert_not_called()
+            package.assert_not_called()
+        with patch.object(ui, 'system_preferences', return_value=False):
+            self.assertFalse(ui.animations_enabled())
+        s = ui.Surface(self.slot)
+        s.fade_start = 1.0
+        with (
+            patch.object(ui, 'present') as present,
+            patch.object(ui.time, 'monotonic', side_effect=[1.03, 1.14]),
+        ):
+            s.present_frame(None)
+            self.assertLess(present.call_args.args[-1], 255)
+            s.present_frame(None)
+            self.assertEqual(present.call_args.args[-1], 255)
+            self.assertIsNone(s.fade_start)
+
     def test_native_button_contract(self):
         v = Controls(self.slot)
 

@@ -1,6 +1,6 @@
 # 在聊天消息里确认启动应用
 
-适用版本为 Windows Hub **1.7.0-preview.1** 和同一提交的 Go SDK。客户端按能力字段协商。原有配对、自动选择、实际启动和结果回执保持独立。已允许把消息发送到 Hub，不代表已同意启动程序。
+适用版本为 Windows Hub **1.7.0-preview.2** 和同一提交的 Go SDK。客户端按能力字段协商。原有配对、自动选择、实际启动和结果回执保持独立。已允许把消息发送到 Hub，不代表已同意启动程序。
 
 ## 给 MD 会话的接入清单
 
@@ -33,7 +33,7 @@
 
 ```text
 event: step.progress
-data: {"type":"step.progress","step_id":"step1","progress":null,"detail":"请在本条消息中确认启动目标。","review_at":"hub","review_surface":"chat","review_ref":"0123456789abcdef0123456789abcdef","review_height_dip":136}
+data: {"type":"step.progress","step_id":"step1","progress":null,"detail":"请在本条消息中确认启动目标。","review_at":"hub","review_surface":"chat","review_ref":"0123456789abcdef0123456789abcdef","review_height_dip":100}
 
 ```
 
@@ -54,7 +54,7 @@ data: {"type":"step.progress","step_id":"step1","progress":null,"detail":"请在
 
 - `slot` 是卡片占位，`viewport` 是扣除固定工具栏、输入框等遮挡后的聊天可见区。两者使用已验证窗口客户区左上角为原点的物理像素，不能传屏幕坐标。Hub 另外校验客户区边界。只显示完整卡片，放不下时整卡隐藏。
 - `scale` 为每 DIP 对应的物理像素数，范围 0.75 至 4，默认为 1。坐标已换算过，Hub 不会再次乘以缩放。主题接受 `dark` 或 `light`。卡面使用半透明渐变，不读取文档像素。需要背景模糊时由 MD 在留位底层处理。
-- 宽度至少 296 DIP，卡片上限 470 DIP，左对齐。初始高度由事件指定，单目标 136 DIP，多目标 252 DIP。菜单或详情需要额外 114 DIP。按最近响应更新占位，像素值向上取整。调整高度后立刻重报，避免等卡片可见才调整造成卡死。
+- 保留 296 至 470 DIP 的原有布局宽度，卡面左对齐，实际绘制宽度为 264 至 300 DIP。初始高度由事件指定，单目标 100 DIP，多目标 216 DIP。菜单需要额外 84 DIP，详情需要额外 114 DIP。按最近响应更新占位，像素值向上取整。调整高度后立刻重报，避免等卡片可见才调整造成卡死。
 - 每个引用的 `seq` 从 1 递增至多为 2^53−1。位置改变立即发送，显示期间每 250 毫秒续报。850 毫秒未收到有效布局，卡片隐藏并丢弃旧点击。位置、窗口尺寸或显示状态改变后至少稳定 250 毫秒才可点击。
 - 切换会话、遮挡、离开聊天区或切换全屏布局前，立即提交隐藏帧。不要等定时器。返回后沿用本轮引用，用更高序号的新布局恢复。顶层窗口销毁后不能把原审批转移给另一个 HWND。
 
@@ -65,7 +65,7 @@ data: {"type":"step.progress","step_id":"step1","progress":null,"detail":"请在
 成功响应示意如下。定位接口只报告显示状态。实际审批结果以 SSE 为准。
 
 ```json
-{"seq":1,"state":"settling","height_dip":136,"min_width_dip":296,"heartbeat_ms":250,"expires_ms":850}
+{"seq":1,"state":"settling","height_dip":100,"min_width_dip":296,"heartbeat_ms":250,"expires_ms":850}
 ```
 
 | 状态或错误 | MD 应如何处理 |
