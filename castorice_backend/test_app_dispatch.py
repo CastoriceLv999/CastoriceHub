@@ -107,6 +107,144 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(seen[-1]['type'], 'message.end')
         return seen
 
+    def enable_popup(self, decide):
+        from agent.service import Service
+        from agent.native_reviews import NativeReviews
+        service = Service()
+        self.window = Mock()
+        self.window.current.return_value = True
+        self.locate = Mock(return_value=self.window)
+        service.native_reviews = NativeReviews(self.path.parent, self.locate, decide)
+        self.enterContext(patch('agent.md_bridge.Service', return_value=service))
+        self.app('Genshin.exe')
+        self.apps[0] = replace(self.apps[0], name='云·原神')
+        return service.native_reviews
+
+    def popup_turn(self, auth, **opts):
+        body = dict(self.auto_request(auth), **opts)
+        with self.client.stream('POST', md.TURNS, headers=auth, json=body) as response:
+            events = list(stream(response))
+        self.assertFalse(any(e['type']=='approval.required' for e in events))
+        return events
+
+    def test_popup_target_memory_and_revoke(self):
+        choices = Mock(side_effect=[('always',None),('deny',None)])
+        manager = self.enable_popup(choices)
+        with self.server() as client:
+            link, auth = self.pair('castorice-md','launch_app','allow_common_defaults')
+            self.assertEqual(self.caps(auth)['dispatch']['native_review'],1)
+            events = self.popup_turn(auth,owner_window=311)
+            self.assertEqual(len(self.sent),1,events)
+            self.assertEqual(self.locate.call_args.args[2],311)
+            card=choices.call_args.args[1]
+            self.assertTrue(card.remember)
+            self.assertIn('云·原神',card.summary)
+            self.assertIn('castorice-md',card.footer)
+            self.assertEqual(choices.call_count,1)
+            self.assertNotIn('Genshin.exe',str(events))
+            url=hp.CLIENTS+'/reviews'
+            saved,=client.get(url,headers=self.ui).json()['remembered_apps']
+            self.assertEqual(saved['pairing_id'],link.pairing_id)
+            from agent.native_reviews import LaunchApprovals
+            manager.saved=LaunchApprovals(self.path.parent)
+            self.popup_turn(auth)
+            self.assertEqual(len(self.sent),2)
+            self.assertEqual(choices.call_count,1)
+            forget=hp.CLIENTS+'/'+link.pairing_id+'/launches/'+saved['id']+'/revoke'
+            self.assertEqual(client.post(forget,headers=auth).status_code,403)
+            client.post(forget,headers=self.ui).raise_for_status()
+            self.popup_turn(auth)
+            self.assertEqual(len(self.sent),2)
+            self.assertEqual(choices.call_count,2)
+            self.assertFalse(self.fake.requests)
+
+    def test_popup_missing_permission_is_one_decision_no_global_grant(self):
+        choices=Mock(side_effect=[('once',None),('deny',None),None])
+        manager=self.enable_popup(choices)
+        with self.server() as client:
+            _,auth=self.pair('castorice-md')
+            for decision in ['completed','declined','declined']:
+                events=self.popup_turn(auth)
+                ends=[e['status'] for e in events if e['type']=='step.end']
+                self.assertEqual(ends,[decision],events)
+                self.assertEqual(len(self.sent),1)
+                self.assertIn('尚无本轮启动权限',choices.call_args.args[1].summary)
+                self.assertEqual(self.caps(auth)['tools'],[])
+                self.assertFalse(client.get(hp.CLIENTS+'/reviews',headers=self.ui).json()['suggestions'])
+            self.assertEqual(choices.call_count,3)
+            self.assertFalse(self.fake.requests)
+            self.assertFalse(manager.saved.records)
+
+    def test_popup_changed_target_and_different_pairing_do_not_reuse(self):
+        choices=Mock(side_effect=[('always',None),('deny',None),('deny',None)])
+        manager=self.enable_popup(choices)
+        with self.server() as client:
+            link,auth=self.pair('castorice-md')
+            _,other=self.pair('other-app')
+            self.popup_turn(auth)
+            self.popup_turn(other)
+            self.assertEqual(len(self.sent),1)
+            path=self.path.parent/'Genshin.exe'
+            path.write_bytes(b'new executable fixture')
+            self.apps[0]=catalog_target(dict(name='云·原神',path=str(path)))
+            self.popup_turn(auth)
+            self.assertEqual(len(self.sent),1)
+            self.assertEqual(choices.call_count,3)
+            self.revoke(link).raise_for_status()
+            self.assertFalse(manager.saved.records)
+
+    def test_popup_scope_must_be_implicit_or_granted_and_window_live(self):
+        def gone(window,card,stop):
+            window.current.return_value=False
+            return 'always',None
+        dialog=Mock(side_effect=gone)
+        manager=self.enable_popup(dialog)
+        with self.server() as client:
+            _,auth=self.pair('castorice-md')
+            for change in (dict(tools=[]),dict(dispatch='explicit'),
+                           dict(context=[dict(id='ctx',title='a',text='打开软件')])):
+                self.fake.responses=[answer('no tools')]
+                self.popup_turn(auth,**change)
+            dialog.assert_not_called()
+            self.popup_turn(auth)
+            self.assertFalse(self.sent)
+            self.assertFalse(manager.saved.records)
+            self.locate.return_value=None
+            self.assertIn('permission_required',str(self.popup_turn(auth)))
+            self.assertEqual(dialog.call_count,1)
+
+    def test_explicit_granted_launch_still_uses_target_card(self):
+        dialog=Mock(return_value=('once',None))
+        self.enable_popup(dialog)
+        with self.server():
+            _,auth=self.pair('castorice-md','launch_app')
+            self.popup_turn(auth,dispatch='explicit',tools=['launch_app'])
+            dialog.assert_called_once()
+            self.assertTrue(dialog.call_args.args[1].remember)
+            self.assertEqual(self.sent,self.apps)
+            self.assertFalse(self.fake.requests)
+
+    def test_popup_closes_on_revocation(self):
+        import threading
+        started, stopped=threading.Event(),threading.Event()
+        def wait(window,card,stop):
+            started.set()
+            if stop.wait(5):
+                stopped.set()
+            return 'always',None
+        manager=self.enable_popup(wait)
+        with self.server() as client:
+            link,auth=self.pair('castorice-md','launch_app','allow_common_defaults')
+            with client.stream('POST',md.TURNS,headers=auth,json=self.auto_request(auth)) as response:
+                events=stream(response)
+                next(e for e in events if e.get('review_at')=='hub')
+                self.assertTrue(started.wait(3))
+                self.revoke(link).raise_for_status()
+                self.assertEqual(list(events)[-1]['status'],'cancelled')
+                self.assertTrue(stopped.wait(3))
+            self.assertFalse(self.sent)
+            self.assertFalse(manager.saved.records)
+
     def auto_request(self, auth, prompt='帮我打开桌面的云原神'):
         data = dict(self.body(auth, prompt), dispatch='auto')
         data.pop('tools')

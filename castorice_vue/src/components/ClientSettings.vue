@@ -18,7 +18,8 @@
       <label v-for="(target, index) in r.targets" :key="index">
         <input type="radio" v-model="targets[r.approval_id]" :name="r.approval_id" :value="index" /> {{ target }}
       </label>
-      <div class="actions">
+      <p v-if="r.native_only">请在请求方窗口上的系统弹窗中确认。此操作只对所选程序生效。</p>
+      <div v-else class="actions">
         <button type="button" :disabled="busy" @click="decide(r, false)">{{ r.tool === 'cloud_export' ? '仅留本机' : '拒绝操作' }}</button>
         <button type="button" class="primary" :disabled="busy || (!!r.targets.length && targets[r.approval_id] == null)"
           @click="decide(r, true)">{{ r.tool === 'cloud_export' ? '仅发送本次结果' : '仅允许本次' }}</button>
@@ -62,6 +63,10 @@
       <header><strong>{{ p.client_id }}</strong><span>{{ summary(p) }}</span></header>
       <p>{{ new Date(p.created_at * 1000).toLocaleString() }} 配对 · {{ p.pairing_id.slice(0, 8) }}</p>
       <p v-if="p.last_request">最近调用 {{ new Date(p.last_request * 1000).toLocaleString() }} · 累计 {{ p.requests }} 次</p>
+      <div v-for="item in launches.filter(x => x.pairing_id === p.pairing_id)" :key="item.id" class="launch-rule">
+        <div><strong>始终允许启动 · {{ item.name }}</strong><small dir="ltr">{{ item.path }}</small></div>
+        <button type="button" :disabled="busy" @click="forget(p, item)">取消始终允许</button>
+      </div>
       <details :ref="el => register(p, el)">
         <summary>管理权限</summary>
         <AccessPresets :catalog="catalog" :profiles="profiles" :selected="chosen(p)" :busy="busy"
@@ -75,7 +80,7 @@
           </label>
         </div>
         <p v-if="stale(p).length" class="warning">保存时会移除已失效的权限 · {{ stale(p).join('、') }}</p>
-        <p>更改权限会停止此应用正在执行的请求。</p>
+        <p>更改权限会停止此应用正在执行的请求，并清除它已记住的启动授权。</p>
         <button type="button" :disabled="busy || (!drafts[p.pairing_id] && !stale(p).length)" @click="update(p)">保存权限</button>
       </details>
       <div class="actions"><button type="button" class="danger" :disabled="busy" @click="revoke(p)">撤销配对</button></div>
@@ -90,7 +95,7 @@ import { toggleTool } from '../utils/mdLink.js'
 import AccessPresets from './AccessPresets.vue'
 import { addPermissions, commonNames, commonPolicy, grantable } from '../utils/accessProfiles.js'
 
-const profiles = ref([]), pendingAccess = ref([])
+const profiles = ref([]), pendingAccess = ref([]), launches = ref([])
 const details = new Map()
 const register = (p, element) => element ? details.set(p.pairing_id, element) : details.delete(p.pairing_id)
 const state = ref({ pending: [], clients: [] })
@@ -130,6 +135,17 @@ function stage(s) {
   const el = details.get(s.app.pairing_id)
   if (el) { el.open = true; el.scrollIntoView({ block: 'nearest' }) }
 }
+async function forget(p, item) {
+  if (busy.value || !confirm('取消对「' + item.name + '」的长期授权？下次启动需要重新确认。')) return
+  busy.value = true
+  error.value = notice.value = ''
+  try {
+    const url = '/clients/' + encodeURIComponent(p.pairing_id) + '/launches/' + encodeURIComponent(item.id) + '/revoke'
+    await settingsRequest(url, { method: 'POST', headers })
+    notice.value = '已取消「' + item.name + '」的长期启动授权'
+  } catch (e) { error.value = e.message }
+  finally { busy.value = false; await refresh() }
+}
 async function dismiss(p) {
   try {
     await settingsRequest('/clients/' + encodeURIComponent(p.pairing_id) + '/dismiss', { method: 'POST', headers })
@@ -149,6 +165,7 @@ async function refresh() {
     catalog.value = permissions.tools
     profiles.value = permissions.profiles || []
     pendingAccess.value = pending.suggestions || []
+    launches.value = pending.remembered_apps || []
     model.value = permissions.model
     reviews.value = pending.reviews
     for (const id of Object.keys(targets.value)) {
@@ -224,5 +241,8 @@ output { display: block; font: bold 28px monospace; letter-spacing: .14em; text-
 .permissions input { width: auto; }
 summary { cursor: pointer; }
 pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: #0003; }
+.launch-rule { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:10px 0; flex-wrap:wrap; }
+.launch-rule div { min-width:0; flex:1 1 220px; }
+.launch-rule small { display:block; margin-top:4px; overflow-wrap:anywhere; }
 .warning, .danger { color: #ffbea8; }
 </style>

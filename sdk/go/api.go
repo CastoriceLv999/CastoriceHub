@@ -31,6 +31,7 @@ type Capabilities struct {
 		Auto           []string        `json:"auto_tools"`
 		Common         []string        `json:"common_tools"`
 		CommonDefaults bool            `json:"common_defaults"`
+		NativeReview   int             `json:"native_review"`
 		IntentCatalog  json.RawMessage `json:"intent_catalog"`
 	}
 	ToolInfo map[string]json.RawMessage `json:"tool_info"`
@@ -165,6 +166,7 @@ type Excerpt struct {
 	Page  int    `json:"page,omitempty"`
 }
 type Turn struct {
+	OwnerWindow    uint64 `json:"owner_window,omitempty"`
 	explainMissing bool
 	ID             string    `json:"request_id"`
 	Route          string    `json:"route_id"`

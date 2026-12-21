@@ -1,4 +1,6 @@
-# Castorice Hub Go SDK · 1.5.0
+# Castorice Hub Go SDK · 1.6.0
+
+[Native review and optional window binding](../../docs/native-review.md)
 
 [CommonGrants, PlanCommon, PlanChat and access notices](../../docs/common-permissions.md)
 

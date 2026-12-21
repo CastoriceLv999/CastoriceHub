@@ -1,6 +1,7 @@
 """Loopback transport for independent applications and the legacy shared MD link."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -66,8 +67,15 @@ class Running:
     policy: AppPolicy | None = None
     reviews: dict = field(default_factory=dict)
     client_approvals: set[str] = field(default_factory=set)
+    dialogs: dict[str, asyncio.Task] = field(default_factory=dict)
+
+    def dismiss(self):
+        for task in self.dialogs.values():
+            task.cancel()
+        self.dialogs.clear()
 
     async def close(self) -> None:
+        self.dismiss()
         if self.channel:
             self.channel.close()
         self.turn.cancel()
@@ -113,6 +121,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
     def namespace_for(state):
         return agreements.setdefault(state['generation'], Negotiations())
 
+    def grant_rows():
+        return db.query('SELECT pairing_id, generation, revision FROM host_links')
+
     def invalidate(generation):
         service.invalidate(generation)
         for key, row in list(suggestions.items()):
@@ -127,6 +138,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 if job.channel:
                     job.channel.close()
                 job.turn.cancel()
+        if service.native_reviews:
+            service.native_reviews.saved.prune(grant_rows())
 
     def link() -> sqlite3.Row:
         return db.query('SELECT * FROM md_link WHERE singleton=1')[0]
@@ -166,6 +179,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if paired:
             extra['service_protocol'] = SERVICE_PROTOCOL
             extra['dispatch'] = AppPolicy.describe(current, route, tools)
+            if service.native_reviews:
+                extra['dispatch']['native_review'] = 1
             for name, row in details.items():
                 if hub_review(name):
                     row.update(confirmation='each', review_at='hub')
@@ -228,7 +243,18 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
     @router.get('/api/settings/clients/reviews')
     async def pending(request: Request):
         settings_page(request)
-        return JSONResponse({'reviews': approval_rows(active), 'suggestions': notices()}, headers=HEADERS)
+        saved = service.native_reviews.saved.public(grant_rows()) if service.native_reviews else []
+        return JSONResponse({'reviews': approval_rows(active), 'suggestions': notices(),
+                             'remembered_apps': saved}, headers=HEADERS)
+
+    @router.post('/api/settings/clients/{pairing_id}/launches/{uid}/revoke')
+    async def forget_launch(pairing_id: str, uid: str, request: Request):
+        settings_page(request)
+        row = pairings.find(pairing_id)
+        manager = service.native_reviews
+        if not manager or not row or not manager.saved.revoke(manager.saved.scope(row), uid):
+            raise host_conflict('review_inactive')
+        return JSONResponse({'ok': True}, headers=HEADERS)
 
     @router.post('/api/settings/clients/{pairing_id}/dismiss')
     async def dismiss(pairing_id: str, request: Request):
@@ -241,6 +267,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         settings_page(request)
         body = await read_body(request, AppDecision)
         job = active.get(key)
+        if job and job.policy and job.policy.popup and job.policy.popup.provisional:
+            raise HTTPException(403, '请在本机弹窗中确认此临时请求')
         if not job or not job.policy or approval_id not in job.reviews:
             raise host_conflict('review_inactive')
         if not job.policy.current():
@@ -253,6 +281,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if decision is None:
             raise host_conflict('review_inactive')
         job.reviews.pop(approval_id, None)
+        if task := job.dialogs.pop(approval_id, None):
+            task.cancel()
         log.approval_decided(job.turn.message_id, approval_id, body.approved)
         return {'ok': True, 'decision': decision}
 
@@ -427,6 +457,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
+        if not body.owner_window:
+            excluded.add('owner_window')
         fingerprint = digest([namespace, body.model_dump(exclude=excluded), chat.model if chat else None])
         # An omitted auto scope is distinguishable from an intentionally empty list.
         omitted = body.dispatch == 'auto' and 'tools' not in body.model_fields_set
@@ -451,6 +483,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 latest = runtime('agent')
                 return all(latest.get(k) == snapshot.get(k) for k in (
                     'provider', 'model', 'base_url', 'mode', 'offline', 'routing', 'review'))
+            popup = None
+            if service.native_reviews and (body.dispatch == 'auto' or any(hub_review(n) for n in selected)):
+                popup = await service.native_reviews.bind(request, body.owner_window, state, authorized)
             auto = body.dispatch == 'auto'
             grants = set(json.loads(state['tools']))
             notice, direct = None, ''
@@ -465,10 +500,21 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                         name.startswith(('mcp_', 'ext_')) for name in selected):
                     notice = common.check(intent, grants, allowed, selected, body.lang)
                     if (not notice and intent.app and 'launch_app' in selected
-                            and (omitted or len(selected) > 1 or '桌面' in body.messages[-1].content)):
+                            and (popup or omitted or len(selected) > 1 or '桌面' in body.messages[-1].content)):
                         direct = intent.app
+                    elif (notice and popup and omitted and intent.app and notice.reason in
+                          ('permission_required', 'not_selected') and popup.live()):
+                        # Do not widen the client's tool list. The only proposed action
+                        # below is a direct launch behind a separate owner decision.
+                        popup.provisional = True
+                        direct = intent.app
+            elif (popup and not body.host and not body.context and 'launch_app' in selected
+                  and set(selected) <= {'launch_app', 'search_apps'}):
+                intent = common.intent(body.messages[-1].content)
+                if intent:
+                    direct = intent.app
             policy = AppPolicy(state['client_id'], state['pairing_id'], auto, frozenset(selected),
-                               SETUP_GRANT in grants, authorized, notice, direct)
+                               SETUP_GRANT in grants, authorized, notice, direct, popup)
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})
         if not set(selected) <= allowed:
@@ -504,7 +550,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         except sqlite3.IntegrityError:
             conflict(key, generation, fingerprint, location)
             raise
-        if policy and policy.notice and policy.notice.reason == 'permission_required':
+        if policy and policy.notice and policy.notice.reason == 'permission_required' and not turn.direct_launch:
             suggestions[policy.pairing_id] = dict(generation=generation, revision=state['revision'],
                                                    tools=policy.notice.tools, until=time.monotonic() + 300)
         if agreement:
@@ -520,18 +566,55 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 job.timeline.finish()
                 active.pop(key, None)
 
+        async def prompt_owner(event):
+            # Web review and native dialog race for the same single-use approval.
+            aid = event.approval_id
+            try:
+                choice = await policy.popup.ask(event)
+                if not choice or active.get(key) is not job or job.reviews.get(aid) is not event:
+                    return
+                if not policy.current():
+                    job.turn.cancel()
+                    return
+                mode, index = choice
+                approved = mode in ('once', 'always')
+                if approved and event.tool == 'launch_app':
+                    policy.popup.native_approved = True
+                answer = job.turn.decide(aid, approved, scope='always' if mode == 'always' else None,
+                                         target_index=index)
+                if answer is not None:
+                    job.reviews.pop(aid, None)
+                    log.approval_decided(job.turn.message_id, aid, approved)
+            except Exception:
+                if job.reviews.get(aid) is event:
+                    job.turn.decide(aid, False)
+                    job.reviews.pop(aid, None)
+            finally:
+                job.dialogs.pop(aid, None)
+
         async def stream() -> AsyncIterator[str]:
             async for event in job.events:
                 job.timeline.observe(event)
                 if event.type == 'approval.required' and policy and hub_review(event.tool):
                     # The application gets progress, never the approval ID or target choices.
                     job.reviews[event.approval_id] = event
-                    yield encode_sse(StepProgress(step_id=event.step_id, review_at='hub', detail=(
-                        '请在 Castorice Agent → 应用接入 中确认操作' if body.lang == 'zh-CN'
-                        else 'Review this action in Castorice Agent → Application access')))
+                    if policy.popup:
+                        job.dialogs[event.approval_id] = asyncio.create_task(prompt_owner(event))
+                    if policy.popup and event.tool in ('launch_app','search_apps','open_url','open_folder',
+                                                       'close_app','mcp_browser','mcp_displays'):
+                        msg = ('请在应用窗口上的 Castorice Hub 弹窗确认操作。' if body.lang=='zh-CN'
+                               else 'Review the Castorice Hub dialog over your application.')
+                    else:
+                        msg = ('请在 Castorice Agent → 应用接入 中确认操作' if body.lang=='zh-CN'
+                               else 'Review this action in Castorice Agent → Application access')
+                    yield encode_sse(StepProgress(step_id=event.step_id, review_at='hub', detail=msg))
                     continue
                 if event.type == 'step.end' and job.reviews:
-                    job.reviews = {k: v for k, v in job.reviews.items() if v.step_id != event.step_id}
+                    for aid, review in list(job.reviews.items()):
+                        if review.step_id == event.step_id:
+                            job.reviews.pop(aid, None)
+                            if task := job.dialogs.pop(aid, None):
+                                task.cancel()
                 if event.type == 'approval.required' and policy:
                     job.client_approvals.add(event.approval_id)
                 if event.type == 'approval.required' and event.choices and 'session' in event.choices:

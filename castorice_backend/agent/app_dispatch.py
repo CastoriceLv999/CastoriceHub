@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Callable, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .native_reviews import Review
 
 from fastapi import HTTPException
 from pydantic import Field
@@ -22,7 +25,8 @@ class AppDecision(StrictBody):
 
 def approval_rows(active):
     return [dict(request_id=key, client_id=job.policy.client_id, pairing_id=job.policy.pairing_id, approval_id=approval_id,
-                 tool=event.tool, summary=event.arguments_summary, targets=event.targets or [])
+                 tool=event.tool, summary=event.arguments_summary, targets=event.targets or [],
+                 native_only=bool(job.policy.popup and job.policy.popup.provisional))
             for key, job in active.items() if job.policy
             for approval_id, event in job.reviews.items()]
 
@@ -69,6 +73,7 @@ class AppPolicy:
     current: Callable[[], bool]
     notice: common.Notice | None = None
     direct_app: str = ''
+    popup: Review | None = None
 
     @staticmethod
     def describe(snapshot, route, grants):

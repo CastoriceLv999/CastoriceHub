@@ -212,6 +212,9 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
 
     async def confirm(context: ToolContext, items: list[Target], *, folder: bool, folder_path: str = '') -> dict:
         lang = context.lang
+        popup = context.turn_state.get('paired.launch') if not folder else None
+        if popup and popup.provisional and (not items or len(items)>MAX_CHOICES):
+            raise ToolError('本次未能安全确认启动目标，没有启动应用。' if lang=='zh-CN' else 'No verified launch target.')
         if not items:
             raise ToolError(text(lang, 'desktop.no_folder' if folder else 'desktop.no_app'))
         if len(items) > MAX_CHOICES:
@@ -234,6 +237,11 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
                 target = items[0]
                 automatic = bool(not context.turn_state.get('paired.application') and allowed and allowed(target)
                                  and _direct_request(context.user_prompt, target, folder_path))
+                if popup:
+                    automatic = await popup.reusable(context.user_prompt, target)
+                    if popup.remember_key:
+                        choices = ('always','once')
+                        persistent = lambda _: popup.request_save()
                 if not automatic:
                     await context.approve(text(lang, 'desktop.open' if folder else 'desktop.launch', target=target.label),
                                           choices=choices, always=partial(persistent, target) if persistent else None)
@@ -253,7 +261,9 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
             else:
                 current = await asyncio.to_thread(file_target, target.name, Path(target.location), folder=folder)
                 valid = current is not None and (current.key, current.identity) == (target.key, target.identity)
-            if not valid or (automatic and allowed and not allowed(target)):
+            if popup:
+                valid = valid and await popup.valid(target)
+            if not valid or (not popup and automatic and allowed and not allowed(target)):
                 raise ToolError(text(lang, 'desktop.changed'))
             dispatch(target)
         except (OSError, ValueError, subprocess.SubprocessError):
@@ -261,6 +271,11 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
         result = {'name': target.name, 'status': 'requested'}
         if automatic:
             result['approval'] = 'remembered'
+        elif popup and popup.persist:
+            try:
+                result['approval'] = 'saved' if popup.save(target) else 'unsaved'
+            except OSError:
+                result['approval'] = 'unsaved'
         return result
 
     async def launch_app(context: ToolContext, args: AppQuery) -> dict:
@@ -292,7 +307,12 @@ def desktop_tools(folders: Callable[[], Iterable[str]], *,
             return Rendered(text(lang, 'desktop.duplicate'), output=output)
         if output.get('approval') == 'remembered':
             return Rendered(text(lang, 'desktop.remembered', name=output['name']), output=output)
-        return Rendered(text(lang, 'desktop.requested', name=output['name']), output=output)
+        note = text(lang, 'desktop.requested', name=output['name'])
+        if output.get('approval') == 'saved':
+            note += '。已为当前配对记住此程序。' if lang=='zh-CN' else '. Saved for this paired client.'
+        if output.get('approval') == 'unsaved':
+            note += '。未保存长期授权，下次仍需确认。' if lang=='zh-CN' else '. Permission could not be saved.'
+        return Rendered(note, output=output)
 
     def instructions(lang: str) -> str:
         return text(lang, 'desktop.instructions')

@@ -22,7 +22,7 @@ HOST = '127.0.0.1'
 ORIGIN = f'http://{HOST}:{PORT}'
 STATE = DATA / 'hub-session.json'
 STOP = DATA / 'hub-stop'
-VERSION = '1.5.0'
+VERSION = '1.6.0'
 EDITION = ('full' if (ROOT / 'team').is_dir() else 'lite') if FROZEN else 'source'
 
 
@@ -91,6 +91,9 @@ def serve():
         from fastapi.staticfiles import StaticFiles
         from main import app, hub_service
         hub_service.managed = bool(state.get('managed'))
+        if os.name == 'nt':
+            from agent.native_reviews import NativeReviews
+            hub_service.native_reviews = NativeReviews(DATA)
 
         @app.get('/api/hub/status')
         async def identity():

@@ -326,6 +326,8 @@ class Turn:
         code_info: str = '',
         access_notice: dict | None = None,
         direct_app: str = '',
+        launch_tool: ToolSpec | None = None,
+        launch_review: Any = None,
         skills: Selection | None = None,
         router: Router | None = None,
         app_guard: Callable[[], bool] | None = None,
@@ -346,6 +348,7 @@ class Turn:
         self._direct_reply = code_info
         self._access_notice = access_notice
         self._direct_app = direct_app
+        self._launch_tool = launch_tool
         self._skills = skills
         self._router = router
         self._private_pass = False
@@ -378,6 +381,8 @@ class Turn:
         self._tool_state: dict[str, Any] = {}
         self._browser_owner = browser_owner
         self._app_guard = app_guard
+        if launch_review is not None and direct_app and app_guard:
+            self._tool_state['paired.launch'] = launch_review
         self._cloud_results = cloud_results
         self._cloud_destination = cloud_destination or 'qwen4-35b-a3b · dashscope.aliyuncs.com'
         self._schedule = schedule
@@ -408,10 +413,14 @@ class Turn:
         if self._run is not None:
             self._run.cancel()
 
+    @property
+    def direct_launch(self) -> bool:
+        return bool(self._direct_app and self._launch_tool)
+
     def steer(self, message: str) -> bool:
         """Queue a user message for the next model request. False if no request can follow any more."""
         message = message.strip()
-        if (self._finished or self._last_request or self._setting_up or not message
+        if (self._finished or self._last_request or self._setting_up or self._direct_app or not message
                 or (self._schedule and self._schedule['inference'] == 'cloud')):
             return False
         self._steering.append(message)
@@ -588,7 +597,7 @@ class Turn:
                 yield ev.TextDelta(text=self._direct_reply)
             elif self._direct_app and not self._steering and self._app_guard and not self._sources:
                 self._last_request = True
-                async with aclosing(self._direct_step(self._tools['launch_app'], {'name': self._direct_app})) as stream:
+                async with aclosing(self._direct_step(self._launch_tool, {'name': self._direct_app})) as stream:
                     async for event in stream:
                         yield event
                         if isinstance(event, ev.StepEnd):

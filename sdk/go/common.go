@@ -23,13 +23,26 @@ func (cap Capabilities) CommonTools() []string {
 	return names
 }
 
+// AttachWindow identifies the visible top-level window which submitted this
+// request. The Hub verifies ownership against its local socket peer. Call this
+// before Start or RunHost. No permission or decision travels in the handle.
+func (cap Capabilities) AttachWindow(t *Turn, hwnd uintptr) error {
+	if t == nil || cap.Dispatch.NativeReview != 1 || cap.Dispatch.Version != 1 || t.Route != cap.RouteID ||
+		hwnd == 0 || uint64(hwnd) > 1<<53-1 {
+		return ErrProtocol
+	}
+	t.OwnerWindow = uint64(hwnd)
+	return nil
+}
+
 // PlanCommon is for a plain-text tool-enabled turn. For document questions
 // use Plan with an explicit, document-safe subset. PlanChat always omits tools.
 func (cap Capabilities) PlanCommon(space, session, prompt string) (Turn, error) {
 	t, err := cap.Plan(space, session, prompt, "auto", cap.CommonTools()...)
 	if err == nil && len(t.Tools) == 0 {
-		// Ask for a permission explanation if this hub supports it. No tool
-		// can be inherited because the pinned route has no common tools.
+		// An omitted scope permits a Hub-owned confirmation for a specific
+		// missing app launch on supported Windows versions. Use PlanChat
+		// for a strictly conversational turn.
 		t.explainMissing = cap.Dispatch.Common != nil && len(cap.Dispatch.Common) == 0
 	}
 	return t, err

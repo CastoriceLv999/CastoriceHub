@@ -1,5 +1,7 @@
 # Hub tool dispatch for independently paired applications
 
+Hub 1.6 adds [owner-bound native confirmation](native-review.md) for Windows. An omitted automatic scope may trigger a single target-specific launch proposal without granting a general tool. Explicit empty scopes stay empty.
+
 Use [local pairing](local-pairing.md) and keep the old manual connection available for older installations. One user action creates one Agent turn. The hub owns inference, tool selection, installation, actions and the final answer. The caller renders progress and implements only the [host operations](host-protocol.md) it offers.
 
 The implementation uses the existing turn engine. It follows the approach of [Pydantic AI toolset filtering](https://github.com/pydantic/pydantic-ai/blob/main/docs/toolsets.md#filtering-tools) and separates installation from execution as in [Docker MCP Gateway](https://github.com/docker/mcp-gateway/blob/main/docs/feature-specs/dynamic_servers.md). It adds no gateway process.

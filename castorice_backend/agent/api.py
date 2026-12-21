@@ -398,10 +398,21 @@ def agent_router(
                 raise HTTPException(400, '本机执行、退出应用或 MCP 必须与宿主操作分开发送')
             tools = bind_host(channel, tools, prompt)
         notice = app_policy.notice if app_policy else None
-        direct_app = (app_policy.direct_app if app_policy and automatic and not channel
+        direct_app = (app_policy.direct_app if app_policy and (automatic or app_policy.popup) and not channel
                       and any(t.name == 'launch_app' for t in tools) else '')
+        launch_tool = None
+        if (notice and app_policy.popup and app_policy.popup.provisional and automatic and not channel
+                and not sources and not attachments and not scoped and not group and app_policy.direct_app):
+            # Only pass this to the dedicated approval path. A missing permission
+            # must never expose the launch function to the model or general router.
+            proposal = center.resolve(route, 'paired', grants={'launch_app'})
+            launch_tool = proposal.registry.get('launch_app')
+            if launch_tool:
+                direct_app, notice = app_policy.direct_app, None
+                privileged = True
         if direct_app:
-            tools = [t for t in tools if t.name == 'launch_app']
+            launch_tool = launch_tool or next(t for t in tools if t.name == 'launch_app')
+            tools = []
             history = []
         code_info = notice.message if notice else ''
         if audience == 'native' and not explicit and (not attachments or req.current_files == []):
@@ -529,6 +540,7 @@ def agent_router(
                            conversation_id=conversation_id, team=group, coordination=coordination,
                            cloud_preview=cloud_preview, cloud_guard=cloud_guard, code_info=code_info,
                            access_notice=notice.public() if notice else None, direct_app=direct_app,
+                           launch_tool=launch_tool, launch_review=app_policy.popup if direct_app else None,
                            browser_owner=app_policy.pairing_id if app_policy else 'native',
                            skills=skills, router=router, app_guard=app_policy.current if app_policy else None,
                            schedule=schedule, inference_model=route.get('model', ''),

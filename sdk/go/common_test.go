@@ -82,3 +82,30 @@ data: {"type":"message.end","status":"completed"}
 		t.Fatal(err, found)
 	}
 }
+
+func TestNativeReviewWindow(t *testing.T) {
+	c := Capabilities{Configured: true, RouteID: digest(nil)}
+	c.Dispatch.Version = 1
+	turn, err := c.PlanCommon("space", "session", "打开微信")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AttachWindow(&turn, 42) == nil {
+		t.Fatal("unexpected support")
+	}
+	c.Dispatch.NativeReview = 1
+	if c.AttachWindow(&turn, 0) == nil {
+		t.Fatal("invalid handle")
+	}
+	if err := c.AttachWindow(&turn, 42); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(turn)
+	if err != nil || !strings.Contains(string(raw), `"owner_window":42`) {
+		t.Fatal(string(raw))
+	}
+	turn.Route = digest([]byte("another route"))
+	if c.AttachWindow(&turn, 1234) == nil {
+		t.Fatal("changed route")
+	}
+}

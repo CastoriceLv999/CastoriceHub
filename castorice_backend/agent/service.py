@@ -34,6 +34,7 @@ class Service:
         self.clock = clock
         self.leases = {}
         self.proposals = {}
+        self.native_reviews = None
         self.active = 0
         self.managed = False
         self.draining = False
