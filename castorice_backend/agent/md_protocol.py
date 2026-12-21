@@ -1,0 +1,109 @@
+"""Wire format for Castorice MD. The caller supplies data, never tool definitions or a model URL."""
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Annotated, Any, Literal, Self
+
+from fastapi import HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from .tools import Source
+
+MAX_BODY = 2 * 1024 * 1024
+MAX_TEXT = 128_000
+MAX_CONTEXTS = 32
+MAX_MESSAGES = 100
+Identifier = Annotated[str, Field(pattern=r'^[A-Za-z0-9_.-]{1,96}$')]
+RequestID = Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{16,96}$')]
+Digest = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+
+
+def digest(value: Any) -> str:
+    wire = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(wire.encode()).hexdigest()
+
+
+async def read_body[T: BaseModel](request: Request, schema: type[T]) -> T:
+    """Authenticate before parsing. Avoid echoing note contents in validation errors."""
+    if request.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/json':
+        raise HTTPException(415, '请使用 application/json')
+    data = bytearray()
+    async for part in request.stream():
+        if len(data) + len(part) > MAX_BODY:
+            raise HTTPException(413, '请求超过 2 MiB，请缩短历史或摘录')
+        data.extend(part)
+    try:
+        return schema.model_validate_json(data, strict=True)
+    except ValidationError as exc:
+        issue = exc.errors(include_input=False, include_context=False, include_url=False)[0]
+        path = '.'.join(map(str, issue['loc'])) if issue['type'] != 'extra_forbidden' else ''
+        raise HTTPException(422, {'code': 'invalid_request', 'field': path, 'reason': issue['type']}) from None
+
+
+class StrictBody(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+
+
+class LinkChange(StrictBody):
+    revision: int = Field(ge=0)
+    enabled: bool
+    verifier: Digest | None = None
+    tools: list[Identifier] = Field(default_factory=list, max_length=32)
+
+
+class Message(StrictBody):
+    role: Literal['user', 'assistant']
+    content: str = Field(min_length=1, max_length=64_000)
+
+
+class Excerpt(StrictBody):
+    id: Identifier
+    title: str = Field(min_length=1, max_length=240)
+    text: str = Field(min_length=1, max_length=64_000)
+    page: int | None = Field(None, ge=1, le=1_000_000)
+
+    def source(self) -> tuple[Source, str]:
+        return Source('document', title=self.title, file_id='md:' + self.id, page=self.page), self.text
+
+
+class Binding(StrictBody):
+    agreement_id: RequestID
+    instance_id: RequestID
+    scope_id: Identifier
+    revision: int = Field(ge=0, le=2**53 - 1)
+
+
+class MDRequest(StrictBody):
+    request_id: RequestID
+    route_id: Digest
+    space_id: Identifier
+    session_id: Identifier
+    host: Binding | None = None
+    dispatch: Literal['explicit', 'auto'] = 'explicit'
+    messages: list[Message] = Field(min_length=1, max_length=MAX_MESSAGES)
+    context: list[Excerpt] = Field(default_factory=list, max_length=MAX_CONTEXTS)
+    tools: list[Identifier] = Field(default_factory=list, max_length=32)
+    thinking: bool = True
+    lang: Literal['zh-CN', 'en-US'] = 'zh-CN'
+
+    @model_validator(mode='after')
+    def check_turn(self) -> Self:
+        if len(set(self.tools)) != len(self.tools):
+            raise ValueError('Duplicate tool selection')
+        if self.messages[-1].role != 'user' or any(not m.content.strip() for m in self.messages):
+            raise ValueError('Expected a final user question and non-empty messages')
+        if len({c.id for c in self.context}) != len(self.context) or any(not c.text.strip() for c in self.context):
+            raise ValueError('Expected distinct source ids and non-empty excerpts')
+        if sum(len(m.content) for m in self.messages) + sum(len(c.text) for c in self.context) > MAX_TEXT:
+            raise ValueError('Reduce messages or context')
+        return self
+
+
+class Decision(StrictBody):
+    approved: bool
+    scope: Literal['session'] | None = None
+
+
+class Steering(StrictBody):
+    text: str = Field(min_length=1, max_length=8_000)

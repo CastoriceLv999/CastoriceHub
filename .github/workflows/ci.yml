@@ -1,0 +1,61 @@
+name: Windows checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hub:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      PYDANTIC_AI_NO_BANNER: '1'
+      PYDANTIC_AI_NO_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - id: python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: castorice_backend/requirements-lock.txt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: castorice_vue/package-lock.json
+      - name: Install locked dependencies
+        shell: powershell
+        run: .\scripts\setup.ps1 -Python '${{ steps.python.outputs.python-path }}'
+      - name: Offline regression suite and production web build
+        shell: powershell
+        run: .\scripts\test.ps1 -Build
+      - name: Package and smoke test Lite with temporary data
+        shell: powershell
+        run: |
+          .\desktop\build.ps1 -Edition Lite
+          .\.venv\Scripts\python.exe scripts\check_hub.py --exe .\desktop-build\CastoriceHub\CastoriceHub.exe
+
+  go-sdk:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: sdk/go
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: go test ./...
+      - run: go vet ./...

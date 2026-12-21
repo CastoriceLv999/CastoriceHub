@@ -1,0 +1,546 @@
+"""Loopback transport for independent applications and the legacy shared MD link."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import sqlite3
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit
+
+import anyio
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+from storage import AgentLog
+
+from .api import TurnRequest
+from .planning import disclosure
+from .events import EVENT_TYPES, PROTOCOL_VERSION, StepProgress, encode_sse, event_schema
+from .md_chat import MODELS, ChatRequest, ChatResult
+from .md_protocol import (MAX_BODY, MAX_CONTEXTS, MAX_MESSAGES, MAX_TEXT, Decision, LinkChange,
+                          MDRequest, Steering, digest, read_body)
+from .capabilities import CapabilityRegistry, EXTERNAL_TOOLS, OFFLINE, PUBLIC, SETUP_GRANT, hub_review
+from .app_dispatch import AppDecision, AppPolicy, approval_rows, app_catalog, check_app_grants, dependencies
+from . import host_tools
+from .pairing import Pairings
+from .team_profiles import mount_profiles
+from .team_feed import PROTOCOL as TEAM_PROTOCOL, Timeline, mount_team
+from .service import Service, PROTOCOL as SERVICE_PROTOCOL
+from .host_protocol import Binding, Channel, Negotiations, Offer, Receipt, TTL, VERSION, conflict as host_conflict
+
+HEADERS = {'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'}
+LOOPBACK = {'127.0.0.1', 'localhost', '::1'}
+
+
+def local_only(request: Request) -> None:
+    if (request.url.hostname not in LOOPBACK or not request.client or request.client.host not in LOOPBACK):
+        raise HTTPException(403, '只允许本机连接')
+
+
+def settings_page(request: Request) -> None:
+    local_only(request)
+    # Browsers cannot send this header cross-origin without a successful CORS preflight.
+    # The main app also checks Origin, including the development proxy's allowed origins.
+    if (request.headers.get('x-castorice-settings') != '1' or 'authorization' in request.headers
+            or request.headers.get('sec-fetch-site', 'same-origin') != 'same-origin'
+            or (request.method != 'GET' and
+                urlsplit(request.headers.get('origin', '')).hostname not in LOOPBACK)):
+        raise HTTPException(403, '请在 Castorice 的设置中管理接入')
+
+
+@dataclass
+class Running:
+    turn: Any
+    record: Any
+    events: AsyncIterator[Any]
+    generation: str
+    timeline: Timeline
+    channel: Channel | None = None
+    policy: AppPolicy | None = None
+    reviews: dict = field(default_factory=dict)
+    client_approvals: set[str] = field(default_factory=set)
+
+    async def close(self) -> None:
+        if self.channel:
+            self.channel.close()
+        self.turn.cancel()
+        with anyio.move_on_after(6, shield=True):
+            await self.events.aclose()
+        self.record.close()  # Also covers a disconnect before the first event.
+
+
+class ManagedStream(StreamingResponse):
+    """Release the active slot even when sending headers or a chunk fails."""
+    def __init__(self, stream: AsyncIterator[str], headers: dict[str, str], close: Callable[[], Awaitable[None]]):
+        super().__init__(stream, media_type='text/event-stream', headers=headers)
+        self.cleanup = close
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self.cleanup()
+
+
+def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center: CapabilityRegistry,
+              prepare: Callable[..., Awaitable[Any]],
+              run_events: Callable[..., AsyncIterator[Any]], *, refresh, profiles, service=None) -> APIRouter:
+    router = APIRouter()
+    db = log.database
+    active: dict[str, Running] = {}
+    catalog = center.md_catalog
+    host_grants = {host_tools.grant(k) for k in host_tools.CATALOG}
+    pairings = Pairings(db)
+    service = service or Service()
+    agreements: dict[str, Negotiations] = {}
+
+    def namespace_for(state):
+        return agreements.setdefault(state['generation'], Negotiations())
+
+    def invalidate(generation):
+        service.invalidate(generation)
+        previous = agreements.pop(generation, None)
+        if previous:
+            previous.clear()
+        for job in list(active.values()):
+            if job.generation == generation:
+                job.timeline.changed.set()
+                if job.channel:
+                    job.channel.close()
+                job.turn.cancel()
+
+    def link() -> sqlite3.Row:
+        return db.query('SELECT * FROM md_link WHERE singleton=1')[0]
+
+    def authorize(request: Request) -> sqlite3.Row:
+        local_only(request)
+        auth = request.headers.get('authorization', '')
+        if auth.startswith('Bearer cst1.'):
+            paired = pairings.authenticate(auth[7:]) if len(request.headers.getlist('authorization')) == 1 else None
+            if not paired:
+                raise HTTPException(401, {'code': 'not_paired'}, headers={'WWW-Authenticate': 'Bearer'})
+            return paired
+        state = link()
+        if not state['verifier']:
+            raise HTTPException(403, '请先在 Castorice 设置中启用 MD 接入')
+        if (len(request.headers.getlist('authorization')) != 1 or not auth.startswith('Bearer ')
+                or not hmac.compare_digest(hashlib.sha256(auth[7:].encode()).hexdigest(), state['verifier'])):
+            raise HTTPException(401, '接入密钥无效或已更换', headers={'WWW-Authenticate': 'Bearer'})
+        return state
+
+    def describe(state: sqlite3.Row, snapshot: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        route = snapshot if snapshot is not None else runtime('agent')
+        provider = route.get('provider')
+        tools = set(json.loads(state['tools']))
+        paired = 'pairing_id' in state.keys()
+        current = center.resolve(route, 'paired' if paired else 'md', grants=tools)
+        available = current.available
+        compatible = center.resolve(route, 'compat', grants=set(available)).available
+        details = {name: {'title': item.title('zh-CN'), 'approval': item.spec.approval,
+                          'requires': list(item.spec.requires), 'state': item.state,
+                          'confirmation': item.confirmation, 'implementation': item.implementation}
+                   for name, item in current.entries.items() if not item.reason}
+        # A new route or policy requires fresh consent in the document client.
+        public = disclosure(route)
+        binding = [state['revision'], provider, route.get('connection'), route.get('base_url'), route['model']]
+        extra = {}
+        if paired:
+            extra['service_protocol'] = SERVICE_PROTOCOL
+            extra['dispatch'] = AppPolicy.describe(current, route, tools)
+            for name, row in details.items():
+                if hub_review(name):
+                    row.update(confirmation='each', review_at='hub')
+                    row['requires'] = sorted(set(row['requires'] + dependencies(name)))
+            binding.extend([state['generation'], state['client_id'], extra, route.get('routing')])
+        if public:
+            cloud = route.get('review') or {}
+            binding.extend([public, cloud.get('id'), cloud.get('base_url')])
+        route_id = digest([binding, details, compatible])
+        return {**public, 'route_id': route_id, 'provider': provider, 'model': route['model'],
+                'loopback': urlsplit(route.get('base_url') or '').hostname in LOOPBACK,
+                'configured': (provider == 'ollama' or bool(route.get('api_key')))
+                              and route.get('hybrid', {}).get('inference') != 'unavailable',
+                'tools': available, 'compat_tools': sorted(compatible), 'tool_info': details, **extra}
+
+    def overview() -> JSONResponse:
+        state = link()
+        recent = db.query('SELECT r.created_at, m.model, m.status, m.cost, m.currency FROM md_requests r '
+                          'JOIN messages m ON m.id = r.message_id WHERE r.generation=? '
+                          'ORDER BY r.created_at DESC LIMIT 8', (state['generation'],))
+        snapshot = runtime('agent')
+        items = center.resolve(snapshot, 'md', grants=set(catalog))
+        return JSONResponse({'enabled': bool(state['verifier']), 'revision': state['revision'],
+                             'tools': json.loads(state['tools']), 'route': describe(state, snapshot),
+                             'catalog': [{**item.public('zh-CN'), 'offline': name in OFFLINE, 'public': name in PUBLIC}
+                                         for name, item in items.entries.items()],
+                             'host_catalog': host_tools.settings_rows(snapshot),
+                             'recent': [dict(r) for r in recent]}, headers=HEADERS)
+
+    @router.get('/api/settings/md')
+    async def settings(request: Request) -> JSONResponse:
+        settings_page(request)
+        await refresh()
+        return overview()
+
+    def check_tools(names):
+        tools = set(names)
+        if len(tools) != len(names):
+            raise HTTPException(422, '工具不能重复')
+        if not tools <= catalog.keys() | host_grants or any(
+                not set(catalog[t].requires) <= tools for t in tools if t in catalog):
+            raise HTTPException(422, '工具不存在或未选择所需的依赖')
+        if 'host_browser_click' in tools and 'host_browser_read' not in tools:
+            raise HTTPException(422, '访问宿主页面链接需要授权内置浏览器读取')
+
+    def validate_app(names):
+        check_app_grants(center, names, host_grants, check_tools)
+
+    pairings.mount(router, local_only, settings_page, validate_app, invalidate,
+                   lambda: sum(len(j.reviews) for j in active.values()), service.count)
+
+    @router.get('/api/settings/clients/catalog')
+    async def permissions(request: Request):
+        settings_page(request)
+        await refresh()
+        route = runtime('agent')
+        return JSONResponse({'tools': app_catalog(center, route), 'model': route['model']}, headers=HEADERS)
+
+    @router.get('/api/settings/clients/reviews')
+    async def pending(request: Request):
+        settings_page(request)
+        return JSONResponse({'reviews': approval_rows(active)}, headers=HEADERS)
+
+    @router.post('/api/settings/clients/reviews/{key}/{approval_id}')
+    async def review(key: str, approval_id: str, request: Request):
+        settings_page(request)
+        body = await read_body(request, AppDecision)
+        job = active.get(key)
+        if not job or not job.policy or approval_id not in job.reviews:
+            raise host_conflict('review_inactive')
+        if not job.policy.current():
+            job.turn.cancel()
+            raise host_conflict('review_inactive')
+        try:
+            decision = job.turn.decide(approval_id, body.approved, target_index=body.target_index)
+        except ValueError:
+            raise HTTPException(422, '请选择当前审批卡中的一个目标') from None
+        if decision is None:
+            raise host_conflict('review_inactive')
+        job.reviews.pop(approval_id, None)
+        log.approval_decided(job.turn.message_id, approval_id, body.approved)
+        return {'ok': True, 'decision': decision}
+
+    @router.put('/api/settings/md')
+    async def configure(request: Request) -> JSONResponse:
+        settings_page(request)
+        await refresh()
+        change = await read_body(request, LinkChange)
+        check_tools(change.tools)
+        tools = set(change.tools)
+        with db.transaction() as conn:
+            state = conn.execute('SELECT * FROM md_link WHERE singleton=1').fetchone()
+            if change.revision != state['revision']:
+                raise HTTPException(409, '接入设置有变化，请刷新')
+            verifier = (change.verifier or state['verifier']) if change.enabled else None
+            if change.enabled and (not verifier or verifier == hashlib.sha256(b'').hexdigest()):
+                raise HTTPException(422, '请创建接入密钥')
+            generation = uuid.uuid4().hex if verifier != state['verifier'] else state['generation']
+            conn.execute('UPDATE md_link SET revision=revision+1, verifier=?, generation=?, tools=? WHERE singleton=1',
+                         (verifier, generation, json.dumps(sorted(tools) if change.enabled else [])))
+        invalidate(state['generation'])
+        return overview()
+
+    @router.get('/api/v1/host/capabilities')
+    @router.get('/api/v1/md/capabilities')
+    async def capabilities(request: Request) -> JSONResponse:
+        authorize(request)
+        await refresh()
+        state = authorize(request)
+        snapshot = runtime('agent')
+        route = describe(state, snapshot)
+        return JSONResponse({'version': 1, 'protocol': PROTOCOL_VERSION, 'team_protocol': TEAM_PROTOCOL, **route,
+                             'host_protocol': host_tools.discovery(set(json.loads(state['tools'])), snapshot),
+                             'limits': {'body_bytes': MAX_BODY, 'context_count': MAX_CONTEXTS,
+                                        'messages': MAX_MESSAGES, 'text_chars': MAX_TEXT, 'per_item_chars': 64_000},
+                             'events': list(EVENT_TYPES), 'event_schema': event_schema(),
+                             'request_schema': MDRequest.model_json_schema()}, headers=HEADERS)
+
+    @router.post('/api/v1/host/negotiate')
+    @router.post('/api/v1/md/negotiate')
+    async def negotiate(request: Request):
+        authorize(request)
+        offer = await read_body(request, Offer)
+        await refresh()
+        state = authorize(request)
+        if 'client_id' in state.keys() and state['client_id'] != offer.client_id:
+            raise HTTPException(403, {'code': 'client_mismatch'})
+        route = runtime('agent')
+        if offer.route_id != describe(state, route)['route_id']:
+            raise host_conflict('route_changed')
+        if db.query('SELECT 1 FROM md_requests WHERE request_id=?', (offer.request_id,)):
+            raise host_conflict('request_used')
+        accepted, rejected = host_tools.negotiate(offer, set(json.loads(state['tools'])), route)
+        agreement = namespace_for(state).issue(offer, state['generation'], accepted)
+        return JSONResponse({'version': VERSION, 'request_id': offer.request_id, 'route_id': offer.route_id,
+                             'host': agreement.binding.model_dump() if accepted else None,
+                             'accepted': accepted, 'rejected': rejected, 'ttl_seconds': TTL,
+                             'replaces': {host_tools.CATALOG[k].replaces: k for k in accepted
+                                          if host_tools.CATALOG[k].replaces}}, headers=HEADERS)
+
+    def lookup(request_id: str, state: sqlite3.Row) -> sqlite3.Row:
+        rows = db.query('SELECT r.message_id, m.conversation_id FROM md_requests r '
+                        'LEFT JOIN messages m ON m.id = r.message_id WHERE r.request_id=? AND r.generation=?',
+                        (request_id, state['generation']))
+        if not rows:
+            raise HTTPException(404, '找不到对应请求')
+        if not rows[0]['conversation_id']:
+            raise HTTPException(410, '记录已删除，原任务不会自动重做')
+        return rows[0]
+
+    mount_profiles(router, profiles, settings_page, authorize)
+    service.mount(router, authorize, settings_page, pairings, active, runtime, refresh)
+    mount_team(router, authorize, lookup, active, log)
+
+    def running(request_id: str, state: sqlite3.Row) -> Any:
+        lookup(request_id, state)
+        if request_id not in active:
+            raise HTTPException(409, '任务已经结束')
+        return active[request_id].turn
+
+    @router.get('/api/v1/host/turns/{request_id}')
+    @router.get('/api/v1/md/turns/{request_id}')
+    async def result(request: Request, request_id: str) -> JSONResponse:
+        row = lookup(request_id, authorize(request))
+        data = log.conversation(row['conversation_id'], message_id=row['message_id'])
+        if not data or not data['messages']:
+            raise HTTPException(410, '记录已删除')
+        message = data['messages'][0]
+        message['approvals'] = [a for a in message['approvals'] if not hub_review(a['tool'])]
+        return JSONResponse({'request_id': request_id, 'message': message,
+                             'tasks': log.message_tasks(row['message_id'])}, headers=HEADERS)
+
+    @router.post('/api/v1/host/turns/{request_id}/cancel')
+    @router.post('/api/v1/md/turns/{request_id}/cancel')
+    async def cancel(request: Request, request_id: str) -> dict[str, bool]:
+        lookup(request_id, authorize(request))
+        if job := active.get(request_id):
+            if job.channel:
+                job.channel.close()
+            job.turn.cancel()
+        return {'ok': True, 'active': bool(job)}
+
+    @router.post('/api/v1/host/turns/{request_id}/steer')
+    @router.post('/api/v1/md/turns/{request_id}/steer')
+    async def steer(request: Request, request_id: str) -> dict[str, bool]:
+        authorize(request)
+        body = await read_body(request, Steering)
+        return {'queued': running(request_id, authorize(request)).steer(body.text)}
+
+    @router.post('/api/v1/host/turns/{request_id}/approvals/{approval_id}')
+    @router.post('/api/v1/md/turns/{request_id}/approvals/{approval_id}')
+    async def approve(request: Request, request_id: str, approval_id: str) -> dict[str, Any]:
+        authorize(request)
+        body = await read_body(request, Decision)
+        turn = running(request_id, authorize(request))
+        job = active[request_id]
+        if approval_id in job.reviews:
+            raise HTTPException(403, {'code': 'review_in_hub'})
+        if job.policy and approval_id not in job.client_approvals:
+            raise HTTPException(409, '审批已经失效或已处理')
+        try:
+            decision = turn.decide(approval_id, body.approved, body.scope)
+        except ValueError:
+            raise HTTPException(400, '这项审批不提供所选的允许方式') from None
+        if decision is None:
+            raise HTTPException(409, '审批已经失效或已处理')
+        job.client_approvals.discard(approval_id)
+        log.approval_decided(turn.message_id, approval_id, body.approved)
+        return {'ok': True, 'decision': decision}
+
+    def channel_for(request_id):
+        job = active.get(request_id)
+        if not job or not job.channel:
+            raise host_conflict('host_call_inactive')
+        return job.channel
+
+    @router.post('/api/v1/host/turns/{request_id}/calls/{call_id}/claim')
+    @router.post('/api/v1/md/turns/{request_id}/calls/{call_id}/claim')
+    async def claim(request: Request, request_id: str, call_id: str):
+        authorize(request)
+        binding = await read_body(request, Binding)
+        lookup(request_id, authorize(request))
+        return JSONResponse(channel_for(request_id).claim(call_id, binding), headers=HEADERS)
+
+    @router.post('/api/v1/host/turns/{request_id}/calls/{call_id}/result')
+    @router.post('/api/v1/md/turns/{request_id}/calls/{call_id}/result')
+    async def receive(request: Request, request_id: str, call_id: str):
+        authorize(request)
+        body = await read_body(request, Receipt)
+        state = authorize(request)
+        lookup(request_id, state)
+        negotiations = namespace_for(state)
+        if negotiations.acknowledged(request_id, call_id, body):
+            return {'ok': True, 'duplicate': True}
+        channel_for(request_id).finish(call_id, body)
+        negotiations.remember(request_id, call_id, body)
+        return {'ok': True, 'duplicate': False}
+
+    def conflict(key: str, generation: str, fingerprint: str, location: str) -> None:
+        found = db.query('SELECT generation, fingerprint FROM md_requests WHERE request_id=?', (key,))
+        if not found:
+            return
+        same = found[0]['generation'] == generation and found[0]['fingerprint'] == fingerprint
+        raise HTTPException(409, {'code': 'duplicate' if same else 'id_conflict', 'request_id': key},
+                            headers={'Location': location} if same else None)
+
+    async def start(request: Request, body: MDRequest, state: sqlite3.Row,
+                    chat: ChatRequest | None = None) -> StreamingResponse | JSONResponse:
+        key = body.request_id
+        location = ('/api/v1/host/turns/' if request.url.path.startswith('/api/v1/host/') else '/api/v1/md/turns/') + key
+        namespace = 'chat' if chat else 'md'
+        excluded = {'request_id'} if body.host else {'request_id', 'host'}
+        if body.dispatch == 'explicit':
+            excluded.add('dispatch')
+        fingerprint = digest([namespace, body.model_dump(exclude=excluded), chat.model if chat else None])
+        generation = state['generation']
+        conflict(key, generation, fingerprint, location)
+        await refresh()
+        state = authorize(request)
+        snapshot = dict(runtime('agent'))
+        route = describe(state, snapshot)
+        if body.route_id != route['route_id']:
+            raise HTTPException(409, {'code': 'route_changed'})
+        allowed = set(route['tools'])
+        policy = None
+        if not chat and 'pairing_id' in state.keys():
+            def authorized():
+                now = pairings.find(state['pairing_id'])
+                if not now or now['generation'] != generation or now['revision'] != state['revision']:
+                    return False
+                latest = runtime('agent')
+                return all(latest.get(k) == snapshot.get(k) for k in (
+                    'provider', 'model', 'base_url', 'mode', 'offline', 'routing', 'review'))
+            policy = AppPolicy(state['client_id'], state['pairing_id'], body.dispatch == 'auto', frozenset(body.tools),
+                               SETUP_GRANT in json.loads(state['tools']), authorized)
+            if policy.auto:
+                allowed = set(route['dispatch']['auto_tools'])
+        elif body.dispatch != 'explicit':
+            raise HTTPException(403, {'code': 'independent_pairing_required'})
+        if not set(body.tools) <= allowed:
+            raise HTTPException(403, '工具未授权或与当前模型不兼容')
+        negotiations = namespace_for(state)
+        agreement = negotiations.require(body, generation)
+        if agreement and chat:
+            raise HTTPException(403, 'Host tools require a paired turn')
+        def current():
+            state_now = pairings.find(state['pairing_id']) if 'pairing_id' in state.keys() else link()
+            return bool(state_now and state_now['generation'] == generation
+                        and describe(state_now)['route_id'] == body.route_id)
+        channel = Channel(agreement, current) if agreement else None
+        identity = [generation, namespace, body.space_id, body.session_id, body.route_id]
+        if agreement:
+            identity.extend([agreement.offer.client_id, agreement.offer.instance_id])
+        session = 'md_' + digest(identity)
+        req = TurnRequest(messages=[m.model_dump() for m in body.messages], tools=body.tools,
+                          conversation_id=session, thinking=body.thinking, lang=body.lang)
+        turn, prompt, files, model = await prepare(req, sources=tuple(c.source() for c in body.context),
+                                                   allowed=allowed, route_snapshot=snapshot, compatibility=chat is not None,
+                                                   channel=channel, app_policy=policy)
+        # Loading a provider may have yielded to another start, a settings update or revocation.
+        if describe(authorize(request))['route_id'] != body.route_id:
+            raise HTTPException(409, {'code': 'route_changed'})
+        conflict(key, generation, fingerprint, location)
+        negotiations.require(body, generation)
+        if any(job.turn.conversation_id == session for job in active.values()):
+            raise HTTPException(409, {'code': 'session_busy'})
+        try:
+            record = log.start_turn(conversation_id=session, message_id=turn.message_id, prompt=prompt,
+                                    files=files, model=model, md_receipt=(key, generation, fingerprint))
+        except sqlite3.IntegrityError:
+            conflict(key, generation, fingerprint, location)
+            raise
+        if agreement:
+            negotiations.offers.pop(agreement.binding.agreement_id, None)
+        job = active[key] = Running(turn, record, run_events(turn, record, external=True), generation,
+                                    Timeline(key, turn.message_id), channel, policy)
+        headers = {**HEADERS, 'X-Request-Id': key, 'Location': location}
+
+        async def finish() -> None:
+            try:
+                await job.close()
+            finally:
+                job.timeline.finish()
+                active.pop(key, None)
+
+        async def stream() -> AsyncIterator[str]:
+            async for event in job.events:
+                job.timeline.observe(event)
+                if event.type == 'approval.required' and policy and hub_review(event.tool):
+                    # The application gets progress, never the approval ID or target choices.
+                    job.reviews[event.approval_id] = event
+                    yield encode_sse(StepProgress(step_id=event.step_id, review_at='hub', detail=(
+                        '请在 Castorice Agent → 应用接入 中确认操作' if body.lang == 'zh-CN'
+                        else 'Review this action in Castorice Agent → Application access')))
+                    continue
+                if event.type == 'step.end' and job.reviews:
+                    job.reviews = {k: v for k, v in job.reviews.items() if v.step_id != event.step_id}
+                if event.type == 'approval.required' and policy:
+                    job.client_approvals.add(event.approval_id)
+                if event.type == 'approval.required' and event.choices and 'session' in event.choices:
+                    # MD cannot grant persistent access to a folder in the parent application.
+                    event = event.model_copy(update={'choices': ['session']})
+                elif event.type == 'approval.required' and event.choices == ['once']:
+                    # Paired v1 clients show "Allow once" for a plain approval (no scope).
+                    event = event.model_copy(update={'choices': None})
+                yield encode_sse(event)
+                if channel and event.type == 'step.progress' and (call := channel.event_for(event.step_id)):
+                    yield encode_sse(call)
+
+        if chat is None:
+            return ManagedStream(stream(), headers, finish)
+
+        response = ChatResult(chat.model, turn.message_id)
+        chunks = response.collect(job.events)
+        if chat.stream:
+            return ManagedStream(chunks, headers, finish)
+        try:
+            async for _ in chunks:
+                if await request.is_disconnected():
+                    raise HTTPException(499, '客户端已断开连接')
+            return JSONResponse(response.response(), status_code=502 if response.error else 200, headers=headers)
+        finally:
+            await finish()
+
+    @router.post('/api/v1/host/turns')
+    @router.post('/api/v1/md/turns')
+    async def new_turn(request: Request) -> StreamingResponse:
+        state = authorize(request)
+        body = await read_body(request, MDRequest)
+        return await start(request, body, state)
+
+    @router.get('/api/v1/models')
+    async def models(request: Request) -> JSONResponse:
+        authorize(request)
+        return JSONResponse({'object': 'list', 'data': [
+            {'id': name, 'object': 'model', 'created': 0, 'owned_by': 'castorice'} for name in MODELS
+        ]}, headers=HEADERS)
+
+    @router.post('/api/v1/chat/completions', response_model=None)
+    async def chat_completions(request: Request) -> StreamingResponse | JSONResponse:
+        authorize(request)
+        await refresh()
+        state = authorize(request)
+        chat = await read_body(request, ChatRequest)
+        key = request.headers.get('idempotency-key')
+        if key is not None and not re.fullmatch('[a-zA-Z0-9_-]{16,96}', key):
+            raise HTTPException(422, 'Idempotency-Key 格式无效')
+        route = describe(state)
+        turn = chat.as_turn(key or uuid.uuid4().hex, route['route_id'], set(route['compat_tools']))
+        return await start(request, turn, state, chat)
+
+    return router

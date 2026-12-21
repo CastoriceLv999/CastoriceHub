@@ -1,0 +1,1 @@
+For C++17 use standard headers and an int main() entry point. Support MSVC and GCC. Avoid bits/stdc++.h and variable-length arrays. For a classic algorithm problem, test the specified inputs and a small edge case.
