@@ -104,8 +104,11 @@ class Profiles:
         web = os.getenv('CASTORICE_WEB_DIR')
         root = Path(web) if web else Path(__file__).resolve().parents[2] / 'castorice_vue/public'
         # Keep the standalone hub's artwork outside the public static mount.
-        if getattr(sys, 'frozen', False) and root == Path(sys.executable).resolve().parent / 'web':
-            return Profiles(data_dir, root.parent / 'team')
+        if getattr(sys, 'frozen', False):
+            # Windows TEMP may use a short path while the executable resolves to its long name.
+            install = Path(sys.executable).resolve().parent
+            if root.resolve() == install / 'web':
+                return Profiles(data_dir, install / 'team')
         return Profiles(data_dir, root / 'avatars/team')
 
     @staticmethod

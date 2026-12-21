@@ -61,6 +61,11 @@ class CodeRoutingTests(unittest.TestCase):
             self.assertEqual(client.post(url, json=dict(body, current_files=['other'])).status_code, 400)
 
 
+# Cold Windows runners can spend over a minute starting PowerShell and compilers.
+# Only integration samples request extra time. Timeout and cancellation tests keep their limits.
+HOST_SAMPLE_SECONDS = 180 if os.environ.get('GITHUB_ACTIONS') == 'true' else 60
+
+
 class LocalCodeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -227,7 +232,8 @@ class LocalCodeTests(unittest.IsolatedAsyncioTestCase):
             if lang not in available:
                 continue
             with self.subTest(language=lang):
-                result = await self.host.handler(self.ctx, HostCode(language=lang, code=code))
+                result = await self.host.handler(self.ctx, HostCode(
+                    language=lang, code=code, timeout_seconds=HOST_SAMPLE_SECONDS))
                 self.assertEqual(result['status'], 'ok', result)
                 self.assertTrue(result['stdout'].strip().endswith('中文 42' if lang == 'java' else '42'))
                 self.assertEqual(list(self.work.iterdir()), [])
@@ -239,8 +245,9 @@ class LocalCodeTests(unittest.IsolatedAsyncioTestCase):
         bad = 'public class Main { syntax error }'
         good = 'public class Main {public static void main(String[] args){System.out.println(42);}}'
         prompt = '用 Java 编写并运行一个程序'
-        fake = FakeDashScope(call('a', {'code': bad}, 'run_host_code'),
-                             call('b', {'language': 'java', 'code': good}, 'run_host_code'), answer('42'))
+        fake = FakeDashScope(call('a', {'code': bad, 'timeout_seconds': HOST_SAMPLE_SECONDS}, 'run_host_code'),
+                             call('b', {'language': 'java', 'code': good, 'timeout_seconds': HOST_SAMPLE_SECONDS},
+                                  'run_host_code'), answer('42'))
         tools = _select_tools(ToolRegistry([self.host, self.sandbox]), None, [], prompt=prompt)
         turn = Turn(fake.model(), prompt, tools=tools)
         def approve(event):
@@ -348,7 +355,8 @@ class LocalCodeTests(unittest.IsolatedAsyncioTestCase):
         py = "import os\nassert not os.getenv('CASTORICE_FAKE_SECRET')\nprint('中文')\nopen('test.txt','w').write('42')"
         ps = "Write-Output ('结果 ' + (Get-Content -LiteralPath 'test.txt'))"
         fake = FakeDashScope(call('a', {'code': py}, 'run_host_code'),
-                             call('b', {'language': 'powershell', 'code': ps}, 'run_host_code'), answer('42'))
+                             call('b', {'language': 'powershell', 'code': ps,
+                                        'timeout_seconds': HOST_SAMPLE_SECONDS}, 'run_host_code'), answer('42'))
         turn = Turn(fake.model(), 'Run', tools=[self.host])
 
         def decide(event):
@@ -373,7 +381,7 @@ class LocalCodeTests(unittest.IsolatedAsyncioTestCase):
 
         output = await host('import time; time.sleep(20)', timeout_seconds=1)
         self.assertEqual(output['status'], 'timeout')
-        output = await host("throw 'test error'", language='powershell')
+        output = await host("throw 'test error'", language='powershell', timeout_seconds=HOST_SAMPLE_SECONDS)
         self.assertEqual(output['status'], 'error')
         self.assertIn('test error', output['stderr'])
         task = asyncio.create_task(host("import time; open('start','w').close(); time.sleep(20)"))

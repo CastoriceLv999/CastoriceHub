@@ -48,7 +48,7 @@ class EditionTests(unittest.TestCase):
             self.assertEqual((app / metadata['entrypoint']).read_bytes(), b'stub')
             self.assertFalse(list((app / 'web').rglob('*.gif')))
             with patch.object(sys, 'frozen', True, create=True), patch.object(sys, 'executable', str(app / 'CastoriceHub.exe')), \
-                    patch.dict('os.environ', CASTORICE_WEB_DIR=str(app / 'web')):
+                    patch.dict('os.environ', CASTORICE_WEB_DIR=str(app / 'web' / '..' / 'web')):
                 store = Profiles.default(self.root / 'user')
                 cards = store.catalog()['cards']
                 self.assertEqual(len(cards), 7)
