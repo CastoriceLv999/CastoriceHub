@@ -22,7 +22,7 @@ HOST = '127.0.0.1'
 ORIGIN = f'http://{HOST}:{PORT}'
 STATE = DATA / 'hub-session.json'
 STOP = DATA / 'hub-stop'
-VERSION = '1.7.0-preview.3'
+VERSION = '1.7.0-preview.5'
 EDITION = ('full' if (ROOT / 'team').is_dir() else 'lite') if FROZEN else 'source'
 
 

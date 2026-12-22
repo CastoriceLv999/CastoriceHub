@@ -219,6 +219,153 @@ class PairingTests(unittest.TestCase):
             self.assertFalse(any(e['type']=='host.call' for e in events))
             self.assertEqual([t['name'] for t in self.fake.requests[0]['body']['tools']],['host_app_settings_set'])
 
+    def test_md_setting_once(self):
+        from test_agent_engine import call
+        with self.server() as c:
+            _, auth = self.pair('castorice-md')
+            _, other = self.pair('other-app')
+            cap = c.get(md.CAPS, headers=auth).json()['host_protocol']
+            self.assertEqual(cap['setting_once'], 1)
+            self.assertFalse(cap['operations']['app.settings.set']['granted'])
+            self.assertEqual(c.get(md.CAPS, headers=other).json()['host_protocol']['setting_once'], 0)
+            for outcome in ('allow', 'deny', 'wrong'):
+                req = self.body(auth, '帮我把主题背景替换成夏天')
+                req['dispatch'] = 'explicit'
+                args = {'key': 'lake-season', 'value': 3}
+                offer = {k: req[k] for k in ('request_id', 'route_id', 'session_id', 'space_id')}
+                offer.update(versions=[1], client_id='castorice-md', instance_id=uuid.uuid4().hex,
+                             scope_id='scene', revision=0, browser='none', capabilities=['app.settings.set'],
+                             setting_once=args)
+                url = ROOT + '/negotiate'
+                self.assertEqual(c.post(url, headers=other, json=offer).status_code, 403)
+                for extra in (dict(capabilities=['app.actions.invoke']), dict(setting_once={'key': 'cards'}),
+                              dict(capabilities=['app.settings.set', 'app.settings.get'])):
+                    self.assertEqual(c.post(url, headers=auth, json={**offer, **extra}).status_code, 422)
+                req['host'] = c.post(url, headers=auth, json=offer).raise_for_status().json()['host']
+                self.fake.responses = [call('summer', args if outcome != 'wrong' else dict(args, value=4),
+                                            'host_app_settings_set'), answer('unverified')]
+                with c.stream('POST', md.TURNS, headers=auth, json=req) as response:
+                    events = stream(response)
+                    path = md.TURNS + '/' + req['request_id']
+                    approvals, claims = 0, 0
+                    for e in events:
+                        if e['type'] == 'approval.required':
+                            approvals += 1
+                            self.assertEqual(e['tool'], 'host_app_settings_set')
+                            c.post(path + '/approvals/' + e['approval_id'], headers=auth,
+                                   json={'approved': outcome == 'allow'}).raise_for_status()
+                        elif e['type'] == 'host.call':
+                            claims += 1
+                            self.assertEqual((outcome, approvals), ('allow', 1))
+                            target = path + '/calls/' + e['call_id']
+                            claim = c.post(target + '/claim', headers=auth, json=req['host']).raise_for_status().json()
+                            self.assertEqual(claim['arguments'], args)
+                            receipt = {**req['host'], 'permit': claim['permit'], 'status': 'completed',
+                                       'output': {'text': '已将四季湖景切换为夏季。'}}
+                            c.post(target + '/result', headers=auth, json=receipt).raise_for_status()
+                    self.assertEqual(approvals, int(outcome != 'wrong'))
+                    self.assertEqual(claims, int(outcome == 'allow'))
+                self.assertFalse(c.get(md.CAPS, headers=auth).json()['host_protocol']
+                                 ['operations']['app.settings.set']['granted'])
+
+    def test_setting_once_reset_scope_and_replay(self):
+        from test_agent_engine import call
+        with self.server() as c:
+            _, auth = self.pair('castorice-md', 'create_chart')
+            _, other = self.pair('other-client')
+            req = self.body(auth, '恢复默认背景')
+            offer = {k: req[k] for k in ('request_id', 'route_id', 'session_id', 'space_id')}
+            args = {'key': 'ambient-theme'}
+            offer.update(versions=[1], client_id='castorice-md', instance_id=uuid.uuid4().hex,
+                         scope_id='scene', revision=0, browser='none', capabilities=['app.settings.reset'],
+                         setting_once=args)
+            url = ROOT + '/negotiate'
+            for extra in (dict(setting_once=dict(args, value=None)), dict(setting_once={'key':'cards'}),
+                          dict(browser='visible'), dict(revision=2), dict(capabilities=[]),
+                          dict(capabilities=['app.settings.set'], setting_once=dict(args, value=0)),
+                          dict(capabilities=['app.settings.set'], setting_once=dict(args, value=True))):
+                self.assertEqual(c.post(url, headers=auth, json={**offer, **extra}).status_code, 422)
+            req['host'] = c.post(url, headers=auth, json=offer).raise_for_status().json()['host']
+            for invalid in (dict(req, dispatch='auto'), dict(req, tools=['create_chart']),
+                            {k:v for k,v in req.items() if k!='tools'},
+                            dict(req, context=[dict(id='q', title='q', text='q')]),
+                            dict(req, messages=[md.user('history'), *req['messages']]),
+                            dict(req, session_id='old'), dict(req, space_id='old')):
+                self.assertIn(c.post(md.TURNS, headers=auth, json=invalid).status_code, (403,409,422))
+            self.assertFalse(self.fake.requests)
+            self.fake.responses = [call('reset', args, 'host_app_settings_reset')]
+            path = md.TURNS + '/' + req['request_id']
+            with c.stream('POST', md.TURNS, headers=auth, json=req) as response:
+                events = stream(response)
+                review = next(e for e in events if e['type']=='approval.required')
+                self.assertFalse(c.post(path+'/steer', headers=auth, json={'text':'extra'}).json()['queued'])
+                approve = path+'/approvals/'+review['approval_id']
+                self.assertEqual(c.post(approve, headers=auth, json={'approved':True,'scope':'session'}).status_code,400)
+                c.post(approve,headers=auth,json={'approved':True}).raise_for_status()
+                event = next(e for e in events if e['type']=='host.call')
+                target = path+'/calls/'+event['call_id']
+                self.assertGreaterEqual(c.post(target+'/claim',headers=other,json=req['host']).status_code,400)
+                claim=c.post(target+'/claim',headers=auth,json=req['host']).raise_for_status().json()
+                self.assertEqual(claim['arguments'],args)
+                self.assertEqual(c.post(target+'/claim',headers=auth,json=req['host']).status_code,409)
+                receipt={**req['host'],'permit':claim['permit'],'status':'completed','output':{'text':'reset OK'}}
+                c.post(target+'/result',headers=auth,json=receipt).raise_for_status()
+                self.assertEqual([e['text'] for e in events if e['type']=='text.delta'],['reset OK'])
+            self.assertEqual(c.post(md.TURNS,headers=auth,json=req).status_code,409)
+            self.assertFalse(c.get(md.CAPS,headers=auth).json()['host_protocol']['operations']['app.settings.reset']['granted'])
+            regular={k:v for k,v in offer.items() if k!='setting_once'}
+            regular['request_id']=uuid.uuid4().hex
+            self.assertEqual(c.post(url,headers=auth,json=regular).json()['rejected'],{'app.settings.reset':'not_granted'})
+
+    def test_setting_once_requires_local_mode_and_missing_grant(self):
+        with self.server() as c:
+            self.configure().raise_for_status()
+            link, auth=self.pair('castorice-md')
+            req=self.body(auth)
+            offer={k:req[k] for k in ('request_id','route_id','session_id','space_id')}
+            offer.update(versions=[1],client_id='castorice-md',instance_id=uuid.uuid4().hex,
+                         scope_id='scene',revision=0,browser='none',capabilities=['app.settings.set'],
+                         setting_once={'key':'cards','value':80})
+            url=ROOT+'/negotiate'
+            self.assertEqual(c.post(url,headers=self.headers,json=offer).status_code,403)
+            with patch.dict(self.route,offline=True):
+                self.assertEqual(c.get(md.CAPS,headers=auth).json()['host_protocol']['setting_once'],0)
+                self.assertEqual(c.post(url,headers=auth,json=offer).status_code,403)
+            self.edit(link,tools=['host_app_settings_set']).raise_for_status()
+            offer['route_id']=self.body(auth)['route_id']
+            self.assertEqual(c.post(url,headers=auth,json=offer).status_code,403)
+            del offer['setting_once']
+            self.assertEqual(c.post(url,headers=auth,json=offer).json()['accepted'],['app.settings.set'])
+
+    def test_setting_once_expired_call_cannot_be_claimed(self):
+        from agent.host_protocol import Channel
+        from test_agent_engine import call
+        with self.server() as c:
+            _, auth = self.pair('castorice-md')
+            req = self.body(auth, '把卡片透明度调到 80%')
+            args = {'key': 'cards', 'value': 80}
+            offer = {k: req[k] for k in ('request_id', 'route_id', 'session_id', 'space_id')}
+            offer.update(versions=[1], client_id='castorice-md', instance_id=uuid.uuid4().hex,
+                         scope_id='scene', revision=0, browser='none', capabilities=['app.settings.set'],
+                         setting_once=args)
+            req['host'] = c.post(ROOT + '/negotiate', headers=auth, json=offer).raise_for_status().json()['host']
+            self.fake.responses = [call('cards', args, 'host_app_settings_set')]
+            path = md.TURNS + '/' + req['request_id']
+            with patch('agent.md_bridge.Channel', side_effect=lambda a, c: Channel(a, c, timeout=.5)):
+                with c.stream('POST', md.TURNS, headers=auth, json=req) as response:
+                    events = stream(response)
+                    approval = next(e for e in events if e['type'] == 'approval.required')
+                    c.post(path + '/approvals/' + approval['approval_id'], headers=auth,
+                           json={'approved': True}).raise_for_status()
+                    event = next(e for e in events if e['type'] == 'host.call')
+                    remaining = list(events)
+                    self.assertTrue(any(e['type'] == 'step.end' and e['status'] == 'failed' for e in remaining))
+                    self.assertFalse(any(e['type'] == 'host.call' for e in remaining))
+            url = path + '/calls/' + event['call_id'] + '/claim'
+            self.assertEqual(c.post(url, headers=auth, json=req['host']).status_code, 409)
+            caps = c.get(md.CAPS, headers=auth).json()['host_protocol']
+            self.assertFalse(caps['operations']['app.settings.set']['granted'])
+
     def test_md_summer_setting_requires_live_grant_and_receipt(self):
         from test_agent_engine import call
         with self.server() as c:

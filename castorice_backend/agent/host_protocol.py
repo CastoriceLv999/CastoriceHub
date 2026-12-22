@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Literal
 
 from fastapi import HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, StrictFloat, StrictInt, model_validator
 
 from .video_session import Player
 from .md_protocol import Binding, Digest, Identifier, RequestID, StrictBody, digest
@@ -24,7 +24,13 @@ TIMEOUT = 90
 MAX_CALLS = 12
 
 
+class SettingOnce(StrictBody):
+    key: Identifier
+    value: StrictFloat | StrictInt | None = Field(default=None, allow_inf_nan=False)
+
+
 class Offer(StrictBody):
+    setting_once: SettingOnce | None = None
     versions: list[int] = Field(min_length=1, max_length=8)
     client_id: Identifier
     instance_id: RequestID
@@ -40,6 +46,14 @@ class Offer(StrictBody):
 
     @model_validator(mode='after')
     def unique(self):
+        if self.setting_once is not None:
+            proposal = self.setting_once
+            reset = self.capabilities == ['app.settings.reset']
+            if (self.client_id != 'castorice-md' or self.browser != 'none' or self.player or self.revision
+                    or (reset and (proposal.key != 'ambient-theme' or 'value' in proposal.model_fields_set))
+                    or (not reset and (self.capabilities != ['app.settings.set'] or proposal.value is None
+                                        or (proposal.key == 'ambient-theme' and proposal.value == 0)))):
+                raise ValueError('Expected exactly one MD setting proposal')
         if len(set(self.capabilities)) != len(self.capabilities) or len(set(self.versions)) != len(self.versions):
             raise ValueError('Duplicate entries')
         return self
@@ -192,6 +206,11 @@ class Channel:
 
     async def invoke(self, context, capability, args, validator, preview):
         if self.stopped or self.closed or not self.current() or capability not in self.agreement.accepted:
+            raise ToolDeclined()
+        proposal = self.agreement.offer.setting_once
+        if proposal is not None and (self.seen or self.agreement.accepted != (capability,)
+                                     or args != proposal.model_dump(exclude_none=True)):
+            self.stopped = True
             raise ToolDeclined()
         # Host calls run sequentially. Never dispatch the same operation twice, even after uncertain delivery.
         signature = digest([capability, args])

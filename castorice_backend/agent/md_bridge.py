@@ -338,8 +338,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         snapshot = runtime('agent')
         route = describe(state, snapshot)
         return JSONResponse({'version': 1, 'protocol': PROTOCOL_VERSION, 'team_protocol': TEAM_PROTOCOL, **route,
-                             'host_protocol': host_tools.discovery(set(json.loads(state['tools'])), snapshot,
-                                                                   paired='pairing_id' in state.keys()),
+                             'host_protocol': dict(host_tools.discovery(set(json.loads(state['tools'])), snapshot,
+                                                                     paired='pairing_id' in state.keys()),
+                                                   setting_once=int('pairing_id' in state.keys()
+                                                                    and state['client_id'] == 'castorice-md'
+                                                                    and not host_tools.reason('app.settings.set', snapshot))),
                              'limits': {'body_bytes': MAX_BODY, 'context_count': MAX_CONTEXTS,
                                         'messages': MAX_MESSAGES, 'text_chars': MAX_TEXT, 'per_item_chars': 64_000},
                              'events': list(EVENT_TYPES), 'event_schema': event_schema(),
@@ -357,6 +360,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if 'client_id' in state.keys() and state['client_id'] != offer.client_id:
             raise HTTPException(403, {'code': 'client_mismatch'})
         route = runtime('agent')
+        if offer.setting_once is not None and (
+                'pairing_id' not in state.keys() or state['client_id'] != 'castorice-md'
+                or host_tools.grant(offer.capabilities[0]) in json.loads(state['tools'])
+                or host_tools.reason(offer.capabilities[0], route)):
+            raise HTTPException(403, {'code': 'setting_once_unavailable'})
         if offer.route_id != describe(state, route)['route_id']:
             raise host_conflict('route_changed')
         if db.query('SELECT 1 FROM md_requests WHERE request_id=?', (offer.request_id,)):
@@ -440,7 +448,12 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
     async def steer(request: Request, request_id: str) -> dict[str, bool]:
         authorize(request)
         body = await read_body(request, Steering)
-        return {'queued': running(request_id, authorize(request)).steer(body.text)}
+        turn = running(request_id, authorize(request))
+        channel = active[request_id].channel
+        if channel and channel.agreement.offer.setting_once is not None:
+            # One proposal, one original message. A follow-up must negotiate anew.
+            return {'queued': False}
+        return {'queued': turn.steer(body.text)}
 
     @router.post('/api/v1/host/turns/{request_id}/approvals/{approval_id}')
     @router.post('/api/v1/md/turns/{request_id}/approvals/{approval_id}')
@@ -583,6 +596,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             raise HTTPException(403, '工具未授权或与当前模型不兼容')
         negotiations = namespace_for(state)
         agreement = negotiations.require(body, generation)
+        if agreement and agreement.offer.setting_once is not None and (
+                body.dispatch != 'explicit' or 'tools' not in body.model_fields_set or body.tools
+                or body.context or len(body.messages) != 1 or body.messages[0].role != 'user'
+                or host_tools.reason(agreement.accepted[0], snapshot)):
+            raise HTTPException(403, {'code': 'setting_once_scope'})
         if agreement and chat:
             raise HTTPException(403, 'Host tools require a paired turn')
         def current():
@@ -593,6 +611,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         identity = [generation, namespace, body.space_id, body.session_id, body.route_id]
         if agreement:
             identity.extend([agreement.offer.client_id, agreement.offer.instance_id])
+            if agreement.offer.setting_once is not None:
+                # Keep cached session state out of temporary, single-message writes.
+                identity.append(agreement.binding.agreement_id)
         session = 'md_' + digest(identity)
         req = TurnRequest(messages=[m.model_dump() for m in body.messages], tools=selected,
                           conversation_id=session, thinking=body.thinking, lang=body.lang)
