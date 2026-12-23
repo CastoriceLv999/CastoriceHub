@@ -90,6 +90,65 @@ class SharedSettings(unittest.TestCase):
                 updated=post(remove).raise_for_status().json()
                 self.assertNotIn(remove['remove_model'],updated[collection])
                 self.assertNotIn(remove['remove_model'],Configuration(self.path.parent).models(pr))
+            import asyncio,json,httpx
+            from agent.engine import Turn,build_model
+            from test_modelbest import collect,sse,event
+            from agent import platform_catalog
+            def respond(req):
+                self.assertEqual(req.headers['Authorization'],'Bearer test-provider-key')
+                if req.method=='GET':
+                    return httpx.Response(200,json={'data':[{'id':'example-model'}]})
+                params=json.loads(req.content)
+                self.assertEqual(req.url.host,'service.example.com')
+                if params['stream']:
+                    return sse(event(dict(content='platform OK'),'stop'),dict(choices=[],usage=dict(prompt_tokens=6,completion_tokens=3)))
+                if params['model']=='fail':
+                    return httpx.Response(401)
+                return httpx.Response(200,json={'choices':[dict(finish_reason='tool_calls',message=dict(tool_calls=[
+                    dict(id='ok',type='function',function={'name':'check_sample','arguments':'{"value":37}'})]))]})
+            original=read(first)
+            args=dict(owner_window=123,mode='local',revision=original['revision'],platform_name='Example',
+                      platform_url='https://service.example.com/v1',platform_action='discover',api_key='test-provider-key')
+            decision[0]='deny'
+            self.assertEqual(post(args).status_code,403)
+            decision[0]='once'
+            with patch.object(platform_catalog,'client',side_effect=lambda:httpx.AsyncClient(transport=httpx.MockTransport(respond))):
+                self.assertEqual(post(args).raise_for_status().json()['discovered_models'],['example-model'])
+                self.assertEqual(read(other),original)
+                args.update(platform_action='save',platform_model='fail')
+                self.assertEqual(post(args).status_code,502)
+                self.assertEqual(read(other),original)
+                args['platform_model']='example-model'
+                added=post(args).raise_for_status().json()
+                self.assertEqual(read(other),added)
+                self.assertNotIn('test-provider-key',str(added)+str(cards)+str(config.public()))
+                self.assertNotIn('platforms',config.public())
+                self.assertEqual(post(args).status_code,409)
+                identity=added['active_platform']
+                route=Configuration(self.path.parent).runtime('agent')
+                self.assertTrue(cloud_inference(route))
+                self.assertEqual(route['model'],'example-model')
+                events=asyncio.run(collect(Turn(build_model(route),'test')))
+                self.assertEqual(events[-1].status,'completed',events)
+                action=dict(platform_id=identity,mode='local',owner_window=123,revision=added['revision'])
+                self.assertEqual(post(dict(action,platform_action='delete')).status_code,422)
+                self.assertEqual(post(dict(action,platform_name='New',platform_action='save',
+                     platform_url='https://new.example.com/v1',platform_model='x')).status_code,422)
+                edit=dict(action,platform_action='save',platform_name='Updated',platform_url=args['platform_url'],platform_model='second')
+                edited=post(edit,other).raise_for_status().json()
+                self.assertEqual(read(first),edited)
+                self.assertEqual(len(edited['platforms'][0]['models']),2)
+                action.update(revision=edited['revision'])
+                chosen=post(dict(action,platform_action='select',platform_model='example-model'),other).raise_for_status().json()
+                self.assertEqual(config.runtime('agent')['model'],'example-model')
+                local=post(dict(mode='local',owner_window=123,revision=chosen['revision'])).raise_for_status().json()
+                self.assertEqual(config.runtime('agent')['provider'],'ollama')
+                action.update(revision=local['revision'])
+                disabled=post(dict(action,platform_action='disable')).raise_for_status().json()
+                action.update(revision=disabled['revision'])
+                self.assertEqual(post(dict(action,platform_action='select',platform_model='second')).status_code,422)
+                post(dict(action,platform_action='delete')).raise_for_status()
+                self.assertFalse(read(other)['platforms'])
             self.revoke(second).raise_for_status()
             self.assertEqual(self.client.get(url,headers=other).status_code,401)
 
@@ -114,3 +173,29 @@ class ConfigGlassTest(unittest.TestCase):
                 self.assertTrue(all(0<=x<r<=width and 0<=y<b<=image.height for x,y,r,b in hits.values()))
                 if scale==1.5 and __import__("os").getenv("HUB_GLASS_SHOTS"):
                     image.save(Path(__import__("os").environ["HUB_GLASS_SHOTS"])/("config-"+theme+".png"))
+
+class PlatformBoundary(unittest.IsolatedAsyncioTestCase):
+    async def test_destinations(self):
+        import httpx, asyncio, socket
+        from agent.platform_catalog import PublicTransport, normalize
+        from fastapi import HTTPException
+        for address in ('http://api.example.com','https://user:pass@example.com','https://api.example.com/?key=x',
+                        'https://api.example.com/../test','https://localhost','https://foo.local','https://api.example.com:8000'):
+            with self.assertRaises(HTTPException):
+                normalize(address)
+        transport=PublicTransport()
+        def request():
+            return httpx.Request('GET','https://service.example.com/v1/models')
+        try:
+            for ip in ['127.0.0.1','10.0.0.2','169.254.169.254','::1']:
+                with patch.object(asyncio.get_running_loop(),'getaddrinfo',return_value=[(socket.AF_INET,1,6,'',(ip,443))]):
+                    with self.assertRaises(ValueError):
+                        await transport.handle_async_request(request())
+            with patch.object(asyncio.get_running_loop(),'getaddrinfo',return_value=[(socket.AF_INET,1,6,'',('8.8.8.8',443))]), patch.object(httpx.AsyncHTTPTransport,'handle_async_request') as send:
+                await transport.handle_async_request(request())
+                sent=send.call_args.args[0]
+                self.assertEqual(sent.url.host,'8.8.8.8')
+                self.assertEqual(sent.extensions['sni_hostname'],'service.example.com')
+                self.assertEqual(sent.headers['host'],'service.example.com')
+        finally:
+            await transport.aclose()

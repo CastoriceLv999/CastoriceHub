@@ -254,6 +254,8 @@ def agent_router(
         mb = route.get('provider') == 'modelbest'
         if mb and not route.get('tools_verified') and req.tools:
             raise HTTPException(400, '面壁工具能力尚未验证，请在模型与功能中验证后再选择工具')
+        if route.get('provider')=='openai_chat' and images:
+            raise HTTPException(400,'当前自定义平台仅验证了文本与工具调用。')
         if mb and images:
             from providers.modelbest import VISION
             if route['model'] not in VISION:

@@ -13,9 +13,17 @@ from pydantic import Field, SecretStr
 
 from .md_protocol import StrictBody, read_body
 from .pricing import MODEL_PRICES
+from . import platform_catalog as platforms
 
 
 class Change(StrictBody):
+    platform_action: Literal['save','discover','select','delete','enable','disable','up','down','remove_model'] | None = None
+    platform_id: str = Field(default='',max_length=40)
+    platform_name: str = Field(default='',max_length=32)
+    platform_url: str = Field(default='',max_length=200)
+    platform_icon: Literal['cloud','star','spark','globe'] = 'cloud'
+    platform_model: str = Field(default='',max_length=120)
+    protocol: Literal['openai_chat'] = 'openai_chat'
     revision: int = Field(ge=0)
     mode: Literal['local', 'offline', 'hybrid', 'cloud', 'modelbest']
     provider: Literal['modelbest', 'dashscope'] | None = None
@@ -43,7 +51,8 @@ def snapshot(config):
         c = v['coordination']
         mb = config.connection('modelbest_cn')
         ds = config.connection(c['cloud_connection'])
-        return dict(version=1, revision=v['revision'],
+        return dict(version=1, revision=v['revision'], platform_edit=True,
+                    platforms=platforms.public(v), active_platform=v.get('active_platform',''),
                     mode='offline' if c['offline'] else c['mode'],
                     provider=c['hybrid_provider'] if c['hybrid_strategy']=='adaptive' else 'dashscope',
                     strategy=c['hybrid_strategy'],
@@ -62,6 +71,10 @@ def prepare(config, body):
         reject(409,'config_changed')
     v = copy.deepcopy(config.value)
     c = v['coordination']
+    if body.platform_action:
+        return v,platforms.prepare(v,body)
+    if any(k.startswith('platform_') or k=='protocol' for k in body.model_fields_set):
+        reject(422,'invalid_platform')
     if body.remove_provider or body.remove_model:
         pr=body.remove_provider
         name=body.remove_model
@@ -74,6 +87,7 @@ def prepare(config, body):
         v['revision']+=1
         label='面壁' if pr=='modelbest' else '百炼'
         return v,f'从全部已授权应用的共享列表移除 {label} · {name}。不删除云端模型或密钥。'
+    v.pop('active_platform',None)
     local = v['modules']['agent']
     if body.local_model:
         if not re.fullmatch(r'[\w./:+-]{1,160}',body.local_model):
@@ -89,7 +103,7 @@ def prepare(config, body):
     key = body.api_key.get_secret_value() if body.api_key is not None else ''
     if body.api_key is not None and (not cloud or not re.fullmatch(r'[!-~]{1,4096}',key)):
         reject(422,'invalid_key')
-    if cloud!='modelbest' and (body.modelbest_model or body.allow_points or body.verify_tools):
+    if (cloud!='modelbest' and (body.modelbest_model or body.allow_points)) or (body.verify_tools and not cloud):
         reject(422,'invalid_mode')
     if body.add_model:
         name=body.modelbest_model if cloud=='modelbest' else body.cloud_model
@@ -137,7 +151,7 @@ def prepare(config, body):
     if body.add_model:
         summary+='\n将发送一次工具验证请求，可能产生费用。通过后加入共享列表并切换。'
     elif body.verify_tools:
-        summary+='\n向面壁发送工具验证请求，可能消耗积分。'
+        summary+='\n向所选服务发送工具验证请求，可能产生费用。'
     return v,summary
 
 
@@ -181,6 +195,21 @@ def mount_config(router, service, paired, pairings):
             reject(408,'review_timeout')
         if not answer or answer[0]!='once' or not live() or await request.is_disconnected():
             reject(403,'config_denied')
+        if body.platform_action in ('discover','save'):
+            with config.lock:
+                if config.value['revision']!=body.revision:
+                    reject(409,'config_changed')
+            try:
+                models=await asyncio.wait_for(platforms.check(candidate,body),35)
+            except (TimeoutError,ValueError,KeyError,TypeError,IndexError,AttributeError,OSError,httpx.HTTPError,RecursionError):
+                reject(502,'platform_probe_failed')
+            if body.platform_action=='discover':
+                if not live() or await request.is_disconnected():
+                    reject(403,'config_denied')
+                with config.lock:
+                    if config.value['revision']!=body.revision:
+                        reject(409,'config_changed')
+                    return JSONResponse(dict(snapshot(config),discovered_models=models),headers={'Cache-Control':'no-store'})
         verified=None
         if body.verify_tools or body.add_model:
             from providers import modelbest
@@ -205,6 +234,8 @@ def mount_config(router, service, paired, pairings):
         with config.lock:
             if config.value['revision']!=body.revision:
                 reject(409,'config_changed')
+            if len(JSONResponse(platforms.public(candidate)).body)>46000:
+                reject(422,'catalog_full')
             config._write(candidate)
             if verified and config.mb_signature()==stamp:
                 config._mb_verified=(stamp,time.monotonic()+modelbest.PROBE_TTL)

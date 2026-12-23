@@ -38,6 +38,12 @@
                 </article>
                 <article v-if="draft.coordination" class="module-card">
                   <h4>Agent 智能协作</h4>
+                  <template v-if="draft.active_agent_platform">
+                    <p><strong>当前共享平台 · {{ draft.active_agent_platform.name }}</strong> · {{ draft.active_agent_platform.model }}</p>
+                    <p>{{ draft.active_agent_platform.base_url }} · 对话可能发往该平台并产生费用。</p>
+                    <label><input type="checkbox" v-model="draft.use_builtin_agent" /> 保存后切换到下方内置配置</label>
+                    <p>更改运行模式或开启完全离线也会切回内置配置。自定义平台由已配对应用通过中枢审批管理。</p>
+                  </template>
                   <p>支持最多 6 名成员。智能调度按本机状态和任务选择推理位置，本机操作仍由中枢执行。</p>
                   <label><input type="checkbox" v-model="draft.coordination.offline" /> Agent 完全离线</label>
                   <template v-if="draft.routing && (draft.coordination.offline || !['cloud','modelbest'].includes(draft.coordination.mode))">

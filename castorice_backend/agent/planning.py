@@ -65,6 +65,9 @@ def validate_local(route: Mapping[str, Any]) -> bool:
 
 
 def cloud_inference(route: Mapping[str, Any]) -> bool:
+    if route.get('provider') == 'openai_chat':
+        return (route.get('mode')=='cloud' and not route.get('offline') and route.get('tools_verified') is True
+                and str(route.get('base_url','')).startswith('https://') and bool(route.get('connection')))
     if route.get('provider') == 'modelbest':
         return route.get('mode') == 'cloud' and not route.get('offline') and modelbest.valid(route)
     return (route.get('mode') == 'cloud' and not route.get('offline') and route.get('provider') == 'dashscope'

@@ -2048,12 +2048,18 @@ def build_model(route: Mapping[str, Any]) -> DashScopeResponsesModel:
 
     An Ollama route may also say whether the model can think ('can_think'), from Ollama's /api/show.
     """
+    if route.get('provider') == 'openai_chat':
+        from providers.modelbest_chat import CompatibleChat
+        from .planning import cloud_inference
+        if not cloud_inference(route):
+            raise ValueError('Invalid cloud route')
+        return CompatibleChat(route['model'],api_key=route['api_key'],base_url=route['base_url'])
     if route.get('provider') == 'modelbest':
         from providers.modelbest import valid
         from providers.modelbest_chat import ModelBestChatModel
         if not valid(route) or route.get('offline'):
             raise ValueError('Invalid ModelBest route')
-        return ModelBestChatModel(route['model'], api_key=route['api_key'], verified=route.get('tools_verified') is True)
+        return ModelBestChatModel(route['model'], api_key=route['api_key'], verified=route.get('tools_verified') is True, catalog=route.get('catalog_verified') is True)
     if route.get('provider') == 'ollama':
         return OllamaResponsesModel(route['model'], base_url=route.get('base_url') or DEFAULT_OLLAMA_URL,
                                     can_think=route.get('can_think', True))

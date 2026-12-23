@@ -34,3 +34,16 @@ When GET /api/v1/host/configuration returns catalog_edit=true, use the returned 
 To add and activate a model, submit a normal approved configuration change with add_model=true and the new cloud_model (DashScope) or modelbest_model (ModelBest). New ModelBest IDs require explicit allow_points=true. Hub sends a synthetic tool-call probe after approval. A failed probe leaves the key, catalog, routing and revision unchanged. Custom ModelBest IDs have no assumed vision support or free tier.
 
 To remove a listed ID, send only revision, current mode, owner_window, optional theme, remove_provider (modelbest or dashscope), and remove_model. The configured model of each provider is protected, even in local mode. Removal changes the shared catalog only. Clients must not automatically retry writes or expose stored keys.
+
+## Shared custom platforms (Hub 1.7.0-preview.12)
+
+Use the same paired GET and POST /api/v1/host/configuration. In the Go SDK, check ModelConfig.PlatformEdit, list Platforms (enabled entries only in the picker) and prefer ActivePlatform over the built-in mode whenever nonempty. The built-in mode is retained as the fallback. WatchModelConfig reports revisions. Chat through the paired Agent endpoint to use the globally active provider. Stored API keys never appear in the catalog.
+
+Use SetModelConfig with the snapshot Revision, Mode, OwnerWindow and Theme. All actions need a native approval. Never automatically retry a write or infer approval from a chat message.
+
+- PlatformAction=discover accepts PlatformName, PlatformURL, Protocol=openai_chat, PlatformIcon (cloud, star, spark or globe) and APIKey. For editing, include PlatformID. The existing key can only be reused with the identical normalized destination. GET /models returns up to 400 choices as DiscoveredModels without a revision change. A manually entered model ID is also supported.
+- PlatformAction=save also requires PlatformModel. POST /chat/completions must return the synthetic tool call before the platform becomes active. A key replacement resets the list of previously verified models. A failed verification does not change stored configuration. To verify another model, edit the same ID and save with the new PlatformModel.
+- PlatformAction=select takes PlatformID and an already verified PlatformModel. An ordinary built-in configuration save switches back to built-in inference. The selected cloud receives subsequent authorized Agent requests, potentially including user text and excerpts.
+- enable, disable, up, down and delete take only PlatformID plus the common fields. remove_model also takes PlatformModel. Switch before disabling or deleting the active provider. A revision conflict requires a new read and explicit review.
+
+Only HTTPS on the public default port and bearer credentials are supported. The base URL ends before /models or /chat/completions. Redirects, private network destinations, image inputs and provider-native hosted tools are excluded. This protocol does not implement Anthropic Messages, Gemini native requests, OAuth or signature authentication.

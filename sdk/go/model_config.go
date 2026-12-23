@@ -9,7 +9,20 @@ import (
 	"time"
 )
 
+type SharedPlatform struct {
+	ID, Name, Protocol, Icon, Model string
+	Enabled                         bool
+	Models                          []string
+	BaseURL                         string `json:"base_url,omitempty"`
+	HasKey                          bool   `json:"has_key,omitempty"`
+}
+
 type ModelConfig struct {
+	PlatformEdit     bool             `json:"platform_edit,omitempty"`
+	ActivePlatform   string           `json:"active_platform,omitempty"`
+	Platforms        []SharedPlatform `json:"platforms,omitempty"`
+	DiscoveredModels []string         `json:"discovered_models,omitempty"`
+
 	CatalogEdit              bool     `json:"catalog_edit"`
 	DashScopeModels          []string `json:"dashscope_models"`
 	Version                  int
@@ -28,6 +41,14 @@ type ModelConfig struct {
 // ModelChange is a compare-and-set command. Empty APIKey preserves the stored key.
 // Never serialize it to application storage or include it in an agent prompt.
 type ModelChange struct {
+	PlatformAction string `json:"platform_action,omitempty"`
+	PlatformID     string `json:"platform_id,omitempty"`
+	PlatformName   string `json:"platform_name,omitempty"`
+	PlatformURL    string `json:"platform_url,omitempty"`
+	PlatformIcon   string `json:"platform_icon,omitempty"`
+	PlatformModel  string `json:"platform_model,omitempty"`
+	Protocol       string `json:"protocol,omitempty"`
+
 	AddModel       bool   `json:"add_model,omitempty"`
 	RemoveProvider string `json:"remove_provider,omitempty"`
 	RemoveModel    string `json:"remove_model,omitempty"`
@@ -76,8 +97,12 @@ func (c *Client) SetModelConfig(ctx context.Context, v ModelChange) (ModelConfig
 		return out, e
 	}
 	defer r.Body.Close()
-	data, e := io.ReadAll(io.LimitReader(r.Body, 65537))
-	if e != nil || len(data) > 65536 || json.Unmarshal(data, &out) != nil || out.Version != 1 || out.Revision != v.Revision+1 {
+	expected := v.Revision + 1
+	if v.PlatformAction == "discover" {
+		expected = v.Revision
+	}
+	data, e := io.ReadAll(io.LimitReader(r.Body, 262145))
+	if e != nil || len(data) > 262144 || json.Unmarshal(data, &out) != nil || out.Version != 1 || out.Revision != expected {
 		return ModelConfig{}, ErrProtocol
 	}
 	return out, nil

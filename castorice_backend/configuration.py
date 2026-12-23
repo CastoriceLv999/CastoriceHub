@@ -131,7 +131,7 @@ class Configuration:
             try:
                 loaded = json.loads(self.path.read_text(encoding='utf-8'))
                 defaults = self.value['modules']
-                self.value.update({key: loaded[key] for key in ('revision', 'connections', 'modules') if key in loaded})
+                self.value.update({key: loaded[key] for key in ('revision', 'connections', 'modules','platforms','active_platform') if key in loaded})
                 # Settings saved before a module existed get its default route. Routes of modules that no
                 # longer exist (the unused image search modules, removed 2026-12-17) are dropped.
                 modules = {**defaults, **self.value['modules']}
@@ -211,6 +211,11 @@ class Configuration:
     def public(self):
         with self.lock:
             result = copy.deepcopy(self.value)
+            for platform in result.get('platforms',[]):
+                if platform['id']==result.get('active_platform'):
+                    result['active_agent_platform']={k:platform[k] for k in ('name','model','base_url')}
+            result.pop('platforms',None)
+            result.pop('active_platform',None)
             result['modelbest'] = dict(vision=[n for n in self.models('modelbest') if n in modelbest.VISION], text=[n for n in self.models('modelbest') if n not in modelbest.VISION], tools_verified=self.function_verified())
         for connection in result['connections']:
             connection.setdefault('use_environment_key', connection['id'] == 'bailian')
@@ -253,6 +258,9 @@ class Configuration:
 
     def runtime(self, module):
         with self.lock:
+            if module=='agent' and self.value.get('active_platform'):
+                from agent.platform_catalog import runtime
+                return runtime(self.value)
             policy = self.value['coordination']
             if module == 'agent' and policy['mode'] == 'modelbest' and policy['offline'] is False:
                 return self._modelbest_route(policy)
@@ -410,6 +418,9 @@ class Configuration:
                          'disabled_skills': sorted(set(disabled)), 'mcp': dict(switches), 'mcp_custom': custom,
                          'routing': dict(routing), 'model_catalog': copy.deepcopy(self.value.get('model_catalog',{})),
                          'desktop_grants': [entry for key, entry in current.items() if key in retained]}
+            candidate['platforms']=copy.deepcopy(self.value.get('platforms',[]))
+            if self.value.get('active_platform') and policy==self.value['coordination'] and incoming.get('use_builtin_agent') is not True:
+                candidate['active_platform']=self.value['active_platform']
             self._write(candidate)
         return self.public()
 

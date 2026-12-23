@@ -28,9 +28,10 @@ class MiniStream(DashScopeStreamedResponse):
 
 class ModelBestChatModel(DashScopeResponsesModel):
     service_name = 'ModelBest'
+    stream_type = MiniStream
 
-    def __init__(self, model_name, *, api_key, verified=False, http_client=None):
-        if model_name not in MODELS:
+    def __init__(self, model_name, *, api_key, verified=False, http_client=None, catalog=False):
+        if not catalog and model_name not in MODELS:
             raise ValueError('Unknown ModelBest model')
         self.verified = verified
         super().__init__(model_name, api_key=api_key, base_url=BASE, http_client=http_client,
@@ -105,11 +106,11 @@ class ModelBestChatModel(DashScopeResponsesModel):
         settings, params = self.prepare_request(model_settings, model_request_parameters)
         body = self._body(messages, settings or {}, params)
         async with self._client() as client:
-            async with client.stream('POST', BASE + '/chat/completions', json=body,
+            async with client.stream('POST', self.base_url + '/chat/completions', json=body,
                                      headers=self._headers(settings or {}), timeout=180) as response:
                 if response.status_code != 200:
-                    raise ModelHTTPError(response.status_code, self.model_name, detail(response.status_code))
-                yield MiniStream(model_request_parameters=params, _model_name=self.model_name, _provider_url=BASE,
+                    raise ModelHTTPError(response.status_code, self.model_name, detail(response.status_code) if self.system=='modelbest' else '自定义平台请求失败')
+                yield self.stream_type(model_request_parameters=params, _model_name=self.model_name, _provider_url=self.base_url,
                                  _events=events(response, {t['function']['name'] for t in body.get('tools', [])}),
                                  _close=response.aclose)
 
@@ -170,3 +171,36 @@ async def events(response, allowed):
         yield dict(type='response.output_item.added', item=dict(type='function_call', call_id=call['id'], **call))
     yield dict(type='response.incomplete' if finish == 'length' else 'response.completed',
                response=dict(status='incomplete' if finish == 'length' else 'completed', usage=usage))
+
+
+class CompatibleStream(MiniStream):
+    @property
+    def provider_name(self):
+        return 'openai_chat'
+
+
+class CompatibleChat(ModelBestChatModel):
+    service_name = 'OpenAI compatible'
+    stream_type = CompatibleStream
+
+    def __init__(self, model_name, *, api_key, base_url):
+        from agent.platform_catalog import normalize
+        self.verified = True
+        DashScopeResponsesModel.__init__(self, model_name, api_key=api_key, base_url=normalize(base_url),
+                                         profile={'supported_native_tools': frozenset()})
+
+    @property
+    def system(self):
+        return 'openai_chat'
+
+    @asynccontextmanager
+    async def _client(self):
+        from agent.platform_catalog import client
+        async with client() as http:
+            yield http
+
+    def _body(self, messages, settings, params):
+        data = super()._body(messages, settings, params)
+        for msg in data['messages']:
+            msg.pop('reasoning_content',None)
+        return data

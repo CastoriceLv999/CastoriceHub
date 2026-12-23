@@ -169,7 +169,7 @@ class CapabilityRegistry:
         mode = 'local' if offline else route.get('mode')
         on_device = mode == 'local'
         local = route.get('provider') == 'ollama'
-        mb = route.get('provider') == 'modelbest'
+        mb = route.get('provider') in ('modelbest','openai_chat')
         visible = self.local if local or mb else self.catalog
         paired = audience == 'paired'
         external = audience in ('md', 'compat', 'paired')
