@@ -31,6 +31,20 @@ class ReviewTests(unittest.TestCase):
                     self.assertEqual(set(hits)-{'next'},{'approve','deny','detail','close'})
                     if width==386 and os.getenv('HUB_GLASS_SHOTS'):
                         image.save(Path(os.environ['HUB_GLASS_SHOTS'])/f'cloud-{theme}-{int(detail)}.png')
+        slot.session_key=('test',)
+        slot.history_rounds=49
+        slot.history_budget=16384
+        view=Controls(slot)
+        self.assertTrue(view.always)
+        view.menu=True
+        image,hits=paint(view,772,2,'dark')
+        self.assertIn('always',hits)
+        if os.getenv('HUB_GLASS_SHOTS'):
+            image.save(Path(os.environ['HUB_GLASS_SHOTS'])/'cloud-session.png')
+        view.always=True
+        view.menu=False
+        view.down('approve',float('inf'))
+        self.assertEqual(view.up('approve',float('inf')),('session',None))
         view.detail=True
         long=Controls(Slot('s',None,(),'Hub',False,action=('执行本机代码','run_host_code','line '*300)))
         long.detail=True

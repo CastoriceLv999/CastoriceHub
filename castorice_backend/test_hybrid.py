@@ -261,13 +261,15 @@ class HybridHTTP(unittest.TestCase):
         reviewer.render_chat=render
         with patch('agent.md_bridge.Service',return_value=service),self.server() as client:
             _,auth=self.pair('demo')
-            for decision in ('deny','once'):
+            for decision in ('deny','once','session','reuse','reuse-history','new-login','history'):
+                expected=decision not in ('reuse','reuse-history')
                 ready.clear()
-                self.decision=decision
+                self.decision=decision if decision in ('once','session') else 'deny'
                 self.fake.requests.clear()
                 self.fake.responses=[answer('reply')]
                 body=dict(self.body(auth),review_surface='chat',inline_review=True,owner_window=312,
-                          messages=[md.user('hello')])
+                          login_id=('b' if decision=='new-login' else 'a')*32,history_rounds=49,history_budget=32768 if decision=='history' else 16384,
+                          messages=([md.user('first'),{'role':'assistant','content':'ok'}] if decision in ('history','reuse-history') else [])+[md.user('hello')])
                 shown=0
                 with client.stream('POST',md.TURNS,headers=auth,json=body) as response:
                     response.raise_for_status()
@@ -286,8 +288,8 @@ class HybridHTTP(unittest.TestCase):
                         client.post(url,headers=auth,json=frame).raise_for_status()
                         shown+=1
                         ready.set()
-                self.assertEqual(shown,1)
-                self.assertEqual(len(self.fake.requests),int(decision=='once'))
+                self.assertEqual(shown,int(expected),decision)
+                self.assertEqual(len(self.fake.requests),int(decision in ('once','session','reuse','reuse-history')),decision)
                 legacy.assert_not_called()
 
     def test_paired_client_must_wait_for_hub_before_cloud(self):

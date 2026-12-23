@@ -68,6 +68,9 @@ class Slot:
         self.ref = secrets.token_hex(16)
         self.step = step
         self.window = window
+        self.session_key = None
+        self.history_rounds = 0
+        self.history_budget = 0
         self.cloud = cloud
         self.action = action
         self.targets = () if cloud else tuple(targets)
@@ -149,7 +152,10 @@ class Slot:
             ):
                 return False
             mode, index = answer
-            if mode not in ('once', 'always', 'deny') or mode == 'always' and not self.remember:
+            if mode=='session':
+                if not self.cloud or not self.session_key:
+                    return False
+            elif mode not in ('once', 'always', 'deny') or mode == 'always' and not self.remember:
                 return False
             if mode != 'deny' and self.requires_target:
                 if type(index) is not int or not 0 <= index < len(self.targets):
@@ -170,7 +176,7 @@ class Controls:
         self.detail = slot.expanded
         self.wrap_cache = None
         self.menu = False
-        self.always = False
+        self.always = bool(slot.session_key)
         self.pressed = None
         self.ready_at = float('inf')
         self.generation = 0
@@ -200,12 +206,12 @@ class Controls:
         if action == 'approve' and not self.menu:
             if self.slot.requires_target and self.index is None:
                 return None
-            return ('always' if self.always else 'once'), self.index
+            return (('session' if self.slot.session_key else 'always') if self.always else 'once'), self.index
         if action == 'detail':
             self.detail, self.menu, self.page = not self.detail, False, 0
-        elif action == 'menu' and self.slot.remember:
+        elif action == 'menu' and (self.slot.remember or self.slot.session_key):
             self.menu, self.detail = not self.menu, False
-        elif action in ('once', 'always') and self.menu and self.slot.remember:
+        elif action in ('once', 'always') and self.menu and (self.slot.remember or self.slot.session_key):
             self.always, self.menu = action == 'always', False
         elif action.startswith('candidate:'):
             i = int(action.split(':')[1])

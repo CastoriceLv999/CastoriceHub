@@ -154,6 +154,36 @@ class Review:
         return Slot(event.step_id,self.window,targets,footer,False,
                     action=(title,event.tool,summary))
 
+    def cloud_scope(self,body,turn,event,revision):
+        # A login ID can narrow consent but cannot create it. Only the native
+        # click handler can authorize the verified peer, route and destination.
+        if (not body.login_id or not body.inline_review or body.host or body.context
+                or len(body.messages)>2*body.history_rounds+1 or len(body.messages)%2!=1
+                or any(m.role!=('user' if i%2==0 else 'assistant') for i,m in enumerate(body.messages))
+                or event.tool not in ('cloud_inference','cloud_tool')
+                or turn._team or turn._attachments or turn._images or turn._sources
+                or turn._coordination or turn._steering or event.targets
+                or not turn._cloud_guard or not turn._cloud_destination):
+            return None
+        # Only the exact, text-only cloud preview created by api.py qualifies.
+        try:
+            preview=json.loads(event.arguments_summary.partition('\n\n')[2])
+        except (ValueError,TypeError,RecursionError):
+            return None
+        expected={'prompt':body.messages[-1].content}
+        if len(body.messages)>1:
+            expected['history']=[m.model_dump() for m in body.messages[:-1]]
+        if body.history_budget:
+            def tokens(s):
+                ascii_chars=sum(ord(ch)<128 for ch in s)
+                return 4+(ascii_chars+2)//3+sum(3 if ord(ch)>65535 else 2 for ch in s if ord(ch)>=128)
+            if sum(tokens(m.content) for m in body.messages[:-1])>body.history_budget:
+                return None
+        if preview!=expected or turn._prompt!=body.messages[-1].content:
+            return None
+        return (self.scope,self.window.pid,self.window.hwnd,body.login_id,body.route_id,
+                revision,turn._cloud_destination,event.tool,body.dispatch,tuple(body.tools),body.thinking,body.history_rounds,body.history_budget)
+
     def cloud_card(self, event, destination):
         if event.targets or not event.arguments_summary or 'once' not in (event.choices or ()):
             return None
@@ -245,6 +275,7 @@ class NativeReviews:
         self.locate, self.show = locate, show
         self.lock = asyncio.Lock()
         self.chat_locks = weakref.WeakValueDictionary()
+        self.cloud_sessions = {}
 
     @staticmethod
     def render_chat(slot):

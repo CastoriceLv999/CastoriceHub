@@ -196,6 +196,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 extra['dispatch']['native_review'] = 1
                 extra['dispatch']['chat_review'] = 1
                 extra['dispatch']['inline_review'] = 1
+                extra['dispatch']['session_review'] = 1
             for name, row in details.items():
                 if hub_review(name):
                     row.update(confirmation='each', review_at='hub')
@@ -528,6 +529,14 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
+        if not body.history_budget:
+            excluded.add('history_budget')
+        if not body.history_rounds:
+            excluded.add('history_rounds')
+        if not body.login_id:
+            excluded.add('login_id')
+        elif not body.inline_review:
+            raise HTTPException(422,{'code':'inline_review_required'})
         if not body.inline_review:
             excluded.add('inline_review')
         if not body.review_surface:
@@ -596,6 +605,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 intent = common.intent(body.messages[-1].content)
                 if intent:
                     direct = intent.app
+            # Privileged actions only receive the latest instruction. An ordinary
+            # follow-up should not lose its history because launch_app was offered.
+            if (body.history_rounds and len(body.messages)>1 and auto and not body.host
+                    and not body.context and not intent and not direct and not notice):
+                selected=[name for name in selected if not hub_review(name)]
             policy = AppPolicy(state['client_id'], state['pairing_id'], auto, frozenset(selected),
                                SETUP_GRANT in grants, authorized, notice, direct, popup)
         elif body.dispatch != 'explicit':
@@ -679,12 +693,18 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                     job.turn.cancel()
                     return
                 mode, index = choice
-                approved = mode=='once' or (mode=='always' and event.tool=='launch_app')
+                login_grant = mode=='session' and slot and slot.session_key and event.tool in ('cloud_inference','cloud_tool')
+                approved = mode=='once' or bool(login_grant) or (mode=='always' and event.tool=='launch_app')
                 if approved and event.tool == 'launch_app':
                     policy.popup.native_approved = True
                 answer = job.turn.decide(aid, approved, scope='always' if mode == 'always' else None,
                                          target_index=index)
                 if answer is not None:
+                    if login_grant:
+                        cache=policy.popup.manager.cloud_sessions
+                        if len(cache)>=128:
+                            cache.pop(next(iter(cache)))
+                        cache[slot.session_key]=True
                     job.reviews.pop(aid, None)
                     log.approval_decided(job.turn.message_id, aid, approved)
             except Exception:
@@ -708,6 +728,20 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                             destination = (getattr(job.turn,'_cloud_destination','') if event.tool!='cloud_tool'
                                            else event.arguments_summary.split('\n',1)[0])
                             slot = policy.popup.cloud_card(event,destination)
+                            if slot and body.login_id:
+                                config=getattr(service,'configuration',None)
+                                rev=config.value.get('revision',0) if config else 0
+                                scope=policy.popup.cloud_scope(body,job.turn,event,rev)
+                                slot.session_key=scope
+                                slot.history_rounds=body.history_rounds
+                                slot.history_budget=body.history_budget
+                                if (scope and scope in policy.popup.manager.cloud_sessions
+                                        and policy.current() and policy.popup.live()):
+                                    answer=job.turn.decide(event.approval_id,True)
+                                    if answer is not None:
+                                        job.reviews.pop(event.approval_id,None)
+                                        log.approval_decided(job.turn.message_id,event.approval_id,True)
+                                        continue
                         elif event.tool=='launch_app':
                             slot = policy.popup.card(event)
                         else:
