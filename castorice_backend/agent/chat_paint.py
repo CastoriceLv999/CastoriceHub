@@ -30,7 +30,10 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     # Keep the protocol's original seat. Fully transparent pixels outside
     # the compact surface don't take part in Win32 hit testing.
     config = getattr(slot, 'config_card', None)
-    width = pixel_width / scale if config else min(300, pixel_width / scale - 32)
+    cloud = getattr(slot,'cloud',None)
+    action = getattr(slot,'action',None)
+    review = cloud or action
+    width = pixel_width / scale if config else min(386 if review else 300, pixel_width / scale - (8 if review else 32))
     height = view.height
     dark = theme == 'dark'
     # MD already blurs the wallpaper. Composite over that material instead
@@ -119,9 +122,9 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
             image=image.resize((pixel_width,round(height*scale)),Image.Resampling.LANCZOS)
         return image,hits
 
-    multi = len(slot.targets) > 1
-    selected = slot.targets[view.index or 0]
-    name = selected[0] if not multi or view.index is not None else '请选择启动目标'
+    multi = slot.requires_target
+    selected = review or slot.targets[view.index or 0]
+    name = selected[0] if review or not multi or view.index is not None else '请选择启动目标'
 
     def draw_app(target, x, y, side):
         art = icon_for(target) if target and icon_for else None
@@ -140,10 +143,25 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
         stroke([(30, 10), (30, 17)])
 
     resolved = not multi or view.index is not None
-    draw_app(selected if resolved else None, 12, 12, 31)
+    if action:
+        draw_app(None,12,12,31)
+    elif cloud:
+        box(12,12,31,31,9,soft)
+        line([(20,31),(17,29),(17,25),(20,23),(22,23),(24,19),(29,18),(33,21),(34,24),
+              (37,25),(38,29),(35,32),(33,32)],accent,1.5)
+        line([(27,36),(27,26),(23,30),(27,26),(31,30)],accent,1.6)
+    else:
+        draw_app(selected if resolved else None, 12, 12, 31)
     text(52, 18, name, 14, fg, True, limit=width - 139 if resolved else width - 90)
     subtitle = '申请授权并启动' if slot.provisional else '请求启动应用'
-    if not resolved:
+    if cloud:
+        subtitle = '仅本次发送 · 可能产生费用'
+        model,sep,host = cloud[1].partition(' · ')
+        text(14,60,(host+'  ·  '+model if sep else model).replace('\n',' '),12,accent,True,limit=width-28)
+    if action:
+        subtitle = action[1]
+        text(14,60,' '.join(action[2][:250].split()),12,accent,True,limit=width-28)
+    if not resolved and not action:
         subtitle = f'找到 {len(slot.targets)} 个匹配应用'
     if view.always:
         subtitle = '仅此配对 · 当前版本'
@@ -161,7 +179,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
         box(width - 35, 13, 27, 28, 7, (129, 41, 59, 204) if dark else (255, 201, 207, 203))
     line([(width - 25.5, 23), (width - 17.5, 31)], muted, 1.25)
     line([(width - 25.5, 31), (width - 17.5, 23)], muted, 1.25)
-    y = 51
+    y = 79 if review else 51
     if multi:
         page = (view.index or 0) // 2 if view.detail else view.page
         page = min(page, (len(slot.targets) - 1) // 2)
@@ -172,7 +190,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
             hit(key, 14, yy, width - 28, 38)
             if view.index == idx or hover == key:
                 box(14, yy, width - 28, 38, 7, soft)
-            draw_app((title, path), 21, yy + 6, 26)
+            draw_app(None if action else (title, path), 21, yy + 6, 26)
             text(56, yy + 11, title, 12, fg, True, limit=width - 102)
             text(56, yy + 27, path, 11, muted, limit=width - 102)
             cx = width - 32
@@ -189,16 +207,37 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
 
     if view.detail:
         # Wrap every character, including unbroken paths. Paginate without eliding.
-        flow = []
         face = font(p(12), False)
-        for value in ('启动目标  ' + selected[0], '目标路径  ' + selected[1], slot.footer):
-            current = ''
-            for char in value:
-                if current and face.getlength(current + char) > p(width - 34):
-                    flow.append(current)
-                    current = ''
-                current += char
-            flow.append(current)
+        if review:
+            values = [review[2],slot.footer]
+            # Show the full destination in details if the compact label was clipped.
+            if not cloud or font(p(12),True).getlength(host+'  ·  '+model if sep else model)>p(width-28):
+                values.insert(0,review[1])
+            if multi and view.index is not None:
+                values.insert(0,'已选目标  '+slot.targets[view.index][0])
+        else:
+            values = ('启动目标  '+selected[0],'目标路径  '+selected[1],slot.footer)
+        key = (p(width-34),p(12),view.index)
+        if not view.wrap_cache or view.wrap_cache[0]!=key:
+            flow=[]
+            for value in values:
+                for paragraph in value.split('\n'):
+                    paragraph=paragraph.replace('\r',' ').expandtabs(4).replace('\x00','�')
+                    if not paragraph:
+                        flow.append('')
+                    offset=0
+                    while offset<len(paragraph):
+                        lo,hi=1,min(120,len(paragraph)-offset)
+                        while lo<hi:
+                            mid=(lo+hi+1)//2
+                            if face.getlength(paragraph[offset:offset+mid])<=key[0]:
+                                lo=mid
+                            else:
+                                hi=mid-1
+                        flow.append(paragraph[offset:offset+lo])
+                        offset+=lo
+            view.wrap_cache=(key,flow)
+        flow=view.wrap_cache[1]
         pages = (len(flow) + 3) // 4
         page = min(view.page, pages - 1)
         for i, t in enumerate(flow[page * 4 : page * 4 + 4]):

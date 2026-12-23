@@ -144,6 +144,26 @@ class Review:
         return Slot(event.step_id, self.window, options, f'请求方  {self.client}   ·   配对 {self.short_id}',
                     bool(self.remember_key and 'always' in (event.choices or ())),self.provisional)
 
+    def action_card(self,event):
+        title=LABELS.get(event.tool,{'run_host_code':'执行本机代码','mcp_setup':'配置 MCP 服务'}.get(event.tool,'调用工具'))
+        summary=event.arguments_summary or event.tool
+        if getattr(event,'cost_estimate',None):
+            summary=f'预计费用 {event.cost_estimate.amount} {event.cost_estimate.currency}\n'+summary
+        targets=tuple((str(name),'') for name in event.targets or ())
+        footer=f'请求方  {self.client}   ·   配对 {self.short_id}'
+        return Slot(event.step_id,self.window,targets,footer,False,
+                    action=(title,event.tool,summary))
+
+    def cloud_card(self, event, destination):
+        if event.targets or not event.arguments_summary or 'once' not in (event.choices or ()):
+            return None
+        if event.tool not in ('cloud_inference','cloud_tool','cloud_export'):
+            return None
+        title = {'cloud_inference':'云端推理','cloud_export':'发送工具结果','cloud_tool':'云端请求'}[event.tool]
+        footer = f'请求方  {self.client}   ·   配对 {self.short_id}'
+        return Slot(event.step_id,self.window,(),footer,False,
+                    cloud=(title,destination,event.arguments_summary))
+
     async def chat_choice(self, slot):
         try:
             # A hidden card must not block unrelated applications.

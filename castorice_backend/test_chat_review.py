@@ -16,6 +16,34 @@ class ReviewTests(unittest.TestCase):
         self.rect = Rect(x=20, y=30, width=600, height=500)
         self.frame = Layout(step_id='s', seq=1, visible=True, slot=self.rect, viewport=self.rect, scale=1.25)
 
+    def test_generic_and_cloud_card(self):
+        from agent.chat_paint import paint
+        from pathlib import Path
+        slot=Slot('s',None,(),'请求方  castorice-md',False,
+                  cloud=('云端推理','MiniCPM-V-4.7-35B-A3B · api.modelbest.cn',
+                         '将发送本轮提问和工具说明，可能消耗积分。拒绝将停止本轮。\n本轮提问  你好'))
+        view=Controls(slot)
+        for theme in ('dark','light'):
+            for width in (296,386,470):
+                for detail in (False,True):
+                    view.detail=detail
+                    image,hits=paint(view,width*2,2,theme)
+                    self.assertEqual(set(hits)-{'next'},{'approve','deny','detail','close'})
+                    if width==386 and os.getenv('HUB_GLASS_SHOTS'):
+                        image.save(Path(os.environ['HUB_GLASS_SHOTS'])/f'cloud-{theme}-{int(detail)}.png')
+        view.detail=True
+        long=Controls(Slot('s',None,(),'Hub',False,action=('执行本机代码','run_host_code','line '*300)))
+        long.detail=True
+        image,hits=paint(long,330,1,'dark')
+        self.assertIn('next',hits)
+        self.assertNotIn('menu',hits)
+        multi=Controls(Slot('s',None,(('窗口 1',''),('窗口 2','')),'Hub',False,action=('关闭应用','close_app','选择窗口')))
+        _,hits=paint(multi,340,1,'light')
+        self.assertNotIn('approve',hits)
+        multi.index=0
+        _,hits=paint(multi,340,1,'light')
+        self.assertIn('approve',hits)
+
     def test_bounds(self):
         client = (-1500, 100, 700, 600)
         self.assertEqual(placement(self.frame, client, 136), ((-1480, 130, 588, 170), 'visible'))

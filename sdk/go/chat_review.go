@@ -2,6 +2,19 @@ package hub
 
 import "context"
 
+// EnableInlineReview enables all Hub-owned cards, including cloud disclosures.
+// Hosts must process subsequent cards even when the step ID is unchanged.
+func (cap Capabilities) EnableInlineReview(t *Turn, hwnd uintptr) error {
+	if cap.Dispatch.InlineReview != 1 {
+		return ErrProtocol
+	}
+	if err := cap.EnableChatReview(t, hwnd); err != nil {
+		return err
+	}
+	t.InlineReview = true
+	return nil
+}
+
 // EnableChatReview opts this turn into Hub-owned launch cards. Do this only
 // when the host can provide fresh layout and visibility for the entire step.
 func (cap Capabilities) EnableChatReview(t *Turn, hwnd uintptr) error {

@@ -737,6 +737,38 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(saved.runtime('agent')['provider'], 'ollama')
         self.assertTrue(saved.runtime('agent')['offline'])
 
+    def test_two_inline_decisions_same_step(self):
+        self.route=dict(mode='cloud', provider='dashscope',model='qwen4-35b-a3b',api_key='offline-test-key',
+                        base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')
+        server=self.hub.servers['windows']=FakeServer('windows')
+        server.output='DISPLAY_PRIVATE_FIXTURE'
+        self.chat_setup()
+        with self.server():
+            _,auth=self.pair('demo','mcp_displays','search_apps')
+            self.fake.responses=[call('op',{},'mcp_displays'),answer('done')]
+            body=dict(self.body(auth,'查询显示器'),tools=['mcp_displays'],inline_review=True,review_surface='chat',owner_window=311)
+            seen=[]
+            with self.client.stream('POST',md.TURNS,headers=auth,json=body) as response:
+                response.raise_for_status()
+                for e in stream(response):
+                    self.assertNotEqual(e['type'],'approval.required')
+                    if e.get('review_surface')!='chat':
+                        continue
+                    self.assertTrue(self.ready_card.wait(3))
+                    self.ready_card.clear()
+                    seen.append(e['review_kind'])
+                    self.assertNotIn(server.output,str(e))
+                    self.choice=('once' if len(seen)==1 else 'deny',None)
+                    rect=dict(x=1,y=1,width=400,height=350)
+                    url=hp.ROOT+'/turns/'+body['request_id']+'/reviews/'+e['review_ref']+'/layout'
+                    self.client.post(url,headers=auth,json=dict(seq=1,step_id=e['step_id'],visible=True,slot=rect,viewport=rect)).raise_for_status()
+                    self.release_card.set()
+                    self.assertTrue(self.slot.stop.wait(3))
+                    self.release_card.clear()
+            self.assertEqual(seen,['mcp_displays','cloud_export'])
+            self.assertNotIn(server.output,str(self.fake.requests))
+            self.dialog.assert_not_called()
+
     def test_cloud_action_and_result_are_separate_decisions(self):
         self.route = dict(mode='cloud', provider='dashscope', model='qwen4-35b-a3b', api_key='offline-test-key',
                           base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')

@@ -68,6 +68,7 @@ class StepProgress(_Event):
     detail: str = ''
     review_at: Literal['hub'] | None = Field(default=None, exclude_if=lambda value: value is None)
     review_surface: Literal['chat'] | None = Field(default=None, exclude_if=lambda value: value is None)
+    review_kind: str | None = Field(default=None, exclude_if=lambda value: value is None)
     review_ref: str | None = Field(default=None, exclude_if=lambda value: value is None)
     review_height_dip: int | None = Field(default=None, exclude_if=lambda value: value is None)
 

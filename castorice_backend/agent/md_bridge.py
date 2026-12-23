@@ -195,6 +195,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             if service.native_reviews:
                 extra['dispatch']['native_review'] = 1
                 extra['dispatch']['chat_review'] = 1
+                extra['dispatch']['inline_review'] = 1
             for name, row in details.items():
                 if hub_review(name):
                     row.update(confirmation='each', review_at='hub')
@@ -527,7 +528,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
+        if not body.inline_review:
+            excluded.add('inline_review')
         if not body.review_surface:
+            if body.inline_review:
+                raise HTTPException(422,{'code':'chat_review_required'})
             excluded.add('review_surface')
         elif chat or 'pairing_id' not in state.keys() or not service.native_reviews:
             raise HTTPException(403,{'code':'chat_review_unavailable'})
@@ -674,7 +679,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                     job.turn.cancel()
                     return
                 mode, index = choice
-                approved = mode in ('once', 'always')
+                approved = mode=='once' or (mode=='always' and event.tool=='launch_app')
                 if approved and event.tool == 'launch_app':
                     policy.popup.native_approved = True
                 answer = job.turn.decide(aid, approved, scope='always' if mode == 'always' else None,
@@ -693,11 +698,20 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         async def stream() -> AsyncIterator[str]:
             async for event in job.events:
                 job.timeline.observe(event)
-                if event.type == 'approval.required' and policy and hub_review(event.tool):
+                cloud_card = (event.type=='approval.required' and body.inline_review and
+                              event.tool in ('cloud_inference','cloud_export','cloud_tool'))
+                if event.type == 'approval.required' and policy and (hub_review(event.tool) or cloud_card):
                     # The application gets progress, never the approval ID or target choices.
                     job.reviews[event.approval_id] = event
-                    if policy.popup and policy.popup.chat and event.tool == 'launch_app':
-                        slot = policy.popup.card(event)
+                    if policy.popup and policy.popup.chat and (event.tool == 'launch_app' or body.inline_review):
+                        if cloud_card:
+                            destination = (getattr(job.turn,'_cloud_destination','') if event.tool!='cloud_tool'
+                                           else event.arguments_summary.split('\n',1)[0])
+                            slot = policy.popup.cloud_card(event,destination)
+                        elif event.tool=='launch_app':
+                            slot = policy.popup.card(event)
+                        else:
+                            slot = policy.popup.action_card(event)
                         if not slot:
                             job.card_errors.add(event.step_id)
                             job.turn.decide(event.approval_id, False)
@@ -707,8 +721,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                         job.dialogs[event.approval_id] = asyncio.create_task(prompt_owner(event))
                         yield encode_sse(StepProgress(
                             step_id=event.step_id,review_at='hub',review_surface='chat',review_ref=slot.ref,
-                            review_height_dip=slot.height, detail='请在本条消息中确认启动目标。' if body.lang=='zh-CN'
-                            else 'Review the launch target in this message.'))
+                            review_height_dip=slot.height,review_kind=event.tool if body.inline_review else None,
+                            detail=('请在本条消息中确认发送内容。' if cloud_card else '请在本条消息中确认操作。')
+                            if body.lang=='zh-CN' else 'Review this request in the chat.'))
                         continue
                     if policy.popup:
                         job.dialogs[event.approval_id] = asyncio.create_task(prompt_owner(event))
@@ -724,8 +739,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 if event.type == 'step.end' and event.step_id in job.card_errors:
                     job.card_errors.discard(event.step_id)
                     yield encode_sse(StepProgress(step_id=event.step_id, detail=(
-                        '审批卡未能显示，已拒绝启动。请回到聊天中的审批区，检查窗口后重新发起。'
-                        if body.lang=='zh-CN' else 'Review card unavailable. Launch denied. Return to the chat and retry.')))
+                        '审批卡未能显示，已拒绝此次操作。请回到聊天中的审批区，检查窗口后重新发起。'
+                        if body.lang=='zh-CN' else 'Review card unavailable. Request denied. Return to the chat and retry.')))
                 if event.type == 'step.end' and job.reviews:
                     for aid, review in list(job.reviews.items()):
                         if review.step_id == event.step_id:

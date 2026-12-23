@@ -236,6 +236,60 @@ class HybridHTTP(unittest.TestCase):
             self.assertEqual(client.get(AGENT+'/capabilities?refresh=true').json()['execution']['inference'],'unavailable')
             self.assertEqual(client.post(AGENT,json=dict(messages=[md.user('Hello')])).status_code,503)
 
+    def test_inline_cloud_decision(self):
+        from agent.native_reviews import NativeReviews
+        from agent.service import Service
+        import threading
+        window=Mock()
+        window.current.return_value=True
+        service=Service()
+        legacy=Mock()
+        reviewer=service.native_reviews=NativeReviews(self.path.parent,lambda *args:window,legacy)
+        reviewer.same_peer=AsyncMock(return_value=True)
+        ready=threading.Event()
+        def render(slot):
+            self.assertFalse(slot.remember)
+            self.assertIn('api.modelbest.cn',slot.cloud[1])
+            self.assertIn('hello',slot.cloud[2].lower())
+            if not ready.wait(4):
+                return None
+            epoch,_=slot.snapshot()
+            slot.report(epoch,'visible',slot.height)
+            self.assertFalse(slot.commit(epoch,('always',None)))
+            self.assertTrue(slot.commit(epoch,(self.decision,None)))
+            return slot.committed
+        reviewer.render_chat=render
+        with patch('agent.md_bridge.Service',return_value=service),self.server() as client:
+            _,auth=self.pair('demo')
+            for decision in ('deny','once'):
+                ready.clear()
+                self.decision=decision
+                self.fake.requests.clear()
+                self.fake.responses=[answer('reply')]
+                body=dict(self.body(auth),review_surface='chat',inline_review=True,owner_window=312,
+                          messages=[md.user('hello')])
+                shown=0
+                with client.stream('POST',md.TURNS,headers=auth,json=body) as response:
+                    response.raise_for_status()
+                    for e in stream(response):
+                        self.assertNotEqual(e['type'],'approval.required')
+                        if e.get('review_at')!='hub':
+                            continue
+                        self.assertEqual(e.get('review_surface'),'chat')
+                        self.assertEqual(e['review_kind'],'cloud_inference')
+                        self.assertNotIn('approval_id',e)
+                        self.assertNotIn('hello',str(e))
+                        self.assertFalse(self.fake.requests)
+                        url=hp.ROOT+'/turns/'+body['request_id']+'/reviews/'+e['review_ref']+'/layout'
+                        rect=dict(x=1,y=1,width=400,height=350)
+                        frame=dict(seq=1,step_id=e['step_id'],visible=True,slot=rect,viewport=rect)
+                        client.post(url,headers=auth,json=frame).raise_for_status()
+                        shown+=1
+                        ready.set()
+                self.assertEqual(shown,1)
+                self.assertEqual(len(self.fake.requests),int(decision=='once'))
+                legacy.assert_not_called()
+
     def test_paired_client_must_wait_for_hub_before_cloud(self):
         self.fake.responses=[answer('hello')]
         with self.server() as client:

@@ -64,11 +64,13 @@ def placement(layout, client, height):
 
 
 class Slot:
-    def __init__(self, step, window, targets, footer, remember, provisional=False, clock=time.monotonic):
+    def __init__(self, step, window, targets, footer, remember, provisional=False, clock=time.monotonic, *, cloud=None, action=None):
         self.ref = secrets.token_hex(16)
         self.step = step
         self.window = window
-        self.targets = tuple(targets)
+        self.cloud = cloud
+        self.action = action
+        self.targets = () if cloud else tuple(targets)
         self.footer = footer
         self.remember = remember and len(self.targets) == 1
         self.provisional = provisional
@@ -79,7 +81,9 @@ class Slot:
         self.seq = self.epoch = 0
         self.expires = 0.0
         self.state = 'waiting_layout'
-        self.height = HEIGHT + (116 if len(self.targets) > 1 else 0)
+        self.requires_target = len(self.targets)>1 or bool(action and self.targets)
+        self.expanded = bool(action and action[1]=='run_host_code')
+        self.height = HEIGHT + (28 if cloud or action else 0) + (116 if self.requires_target else 0) + (114 if self.expanded else 0)
         self.committed = None
         self.last_frame = None
         self.failure = None
@@ -147,7 +151,7 @@ class Slot:
             mode, index = answer
             if mode not in ('once', 'always', 'deny') or mode == 'always' and not self.remember:
                 return False
-            if mode != 'deny' and len(self.targets) > 1:
+            if mode != 'deny' and self.requires_target:
                 if type(index) is not int or not 0 <= index < len(self.targets):
                     return False
             elif index is not None:
@@ -163,7 +167,8 @@ class Controls:
         self.slot = slot
         self.index = None
         self.page = 0
-        self.detail = False
+        self.detail = slot.expanded
+        self.wrap_cache = None
         self.menu = False
         self.always = False
         self.pressed = None
@@ -174,7 +179,7 @@ class Controls:
     def height(self):
         return (
             HEIGHT
-            + (116 if len(self.slot.targets) > 1 else 0)
+            + (28 if self.slot.cloud or self.slot.action else 0) + (116 if self.slot.requires_target else 0)
             + (114 if self.detail else 84 if self.menu else 0)
         )
 
@@ -193,7 +198,7 @@ class Controls:
         if action in ('close', 'deny'):
             return 'deny', None
         if action == 'approve' and not self.menu:
-            if len(self.slot.targets) > 1 and self.index is None:
+            if self.slot.requires_target and self.index is None:
                 return None
             return ('always' if self.always else 'once'), self.index
         if action == 'detail':
@@ -204,7 +209,7 @@ class Controls:
             self.always, self.menu = action == 'always', False
         elif action.startswith('candidate:'):
             i = int(action.split(':')[1])
-            if len(self.slot.targets) > 1 and i in range(len(self.slot.targets)):
+            if self.slot.requires_target and i in range(len(self.slot.targets)):
                 self.index, self.detail, self.page = i, False, 0
         elif action in ('next', 'prev'):
             self.page = max(0, self.page + (1 if action == 'next' else -1))

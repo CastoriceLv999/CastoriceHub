@@ -81,6 +81,7 @@ class MDRequest(StrictBody):
     session_id: Identifier
     host: Binding | None = None
     review_surface: Literal['chat'] | None = None
+    inline_review: bool = Field(default=False,strict=True)
     owner_window: int = Field(default=0, ge=0, le=2**53-1, strict=True)
     dispatch: Literal['explicit', 'auto'] = 'explicit'
     messages: list[Message] = Field(min_length=1, max_length=MAX_MESSAGES)

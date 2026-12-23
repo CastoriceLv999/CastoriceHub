@@ -120,3 +120,11 @@ Pop-Location
 - 在演示窗口用「新请求」测试默认单次、切换范围后再次确认、详情、拒绝、Esc 和关闭。用「多目标」确认未选时不能提交。切换主题、全屏、会话和断线均不得启动程序。演示不保存长期许可。
 - 回环自动测试使用临时配对和记录式启动器，覆盖记住与撤销、管理页竞争、拒绝其他客户端及错误进程、取消、断流、撤权、渲染失败和旧客户端回退。
 - 联调时为临时 Hub 进程指定隔离的 `CASTORICE_DATA_DIR` 和空闲的 `CASTORICE_HUB_PORT`，使用独立测试配对。不要导入生产凭据或切换正式安装。待 MD 完成布局上报，再在侧栏和全屏各走一轮授权流程。
+
+## 1.7.0-preview.13 · 应用内操作审批
+
+已配对的原生客户端先检查 dispatch.inline_review、chat_review 和 native_review 均为 1，再通过 Go SDK 的 EnableInlineReview 发送 review_surface=chat、inline_review=true 和经校验的 owner_window。旧版 EnableChatReview 继续只请求启动卡片。
+
+每个 step.progress 的 review_kind 表示本次审批的动作。云端推理、云端工具、工具结果外发分别使用 cloud_inference、cloud_tool、cloud_export。其余操作沿用工具名。一个步骤可能先执行本机操作，再独立确认发送结果。请以 review_ref 区分并排队，不要仅按 step_id 去重。普通聊天和全屏的留位、尺寸回执、隐藏与心跳协议不变。收到 review_inactive 后释放当前留位并处理下一张卡片。
+
+原生层验证来源、展示目标和可翻页的完整内容，接收点击。聊天客户端只能提供位置，不能代用户授权。非启动类审批不提供永久同意。窗口失活、卡片被遮挡或布局过期时不接受点击。未协商此能力的旧客户端继续使用原先审批路径。
