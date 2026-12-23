@@ -9,54 +9,60 @@
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <h4 v-if="reviews.length">待确认操作 · {{ reviews.length }}</h4>
-    <article v-for="r in reviews" :key="r.approval_id" class="module-card">
-      <header><strong>{{ r.client_id }} · {{ r.pairing_id.slice(0, 8) }}</strong>
-        <span>{{ r.tool === 'cloud_inference' ? '确认本轮云端推理' : r.tool === 'cloud_export' ? '确认向云端发送结果' : catalog.find(t => t.name === r.tool)?.title || r.tool }}</span></header>
-      <p>请求 {{ r.request_id }} · {{ r.tool }}</p>
-      <p v-if="r.tool === 'run_host_code'" class="warning">代码将在本机以当前用户权限运行，可读写文件和访问网络。请检查全部代码。</p>
-      <pre dir="ltr">{{ r.summary }}</pre>
-      <label v-for="(target, index) in r.targets" :key="index">
-        <input type="radio" v-model="targets[r.approval_id]" :name="r.approval_id" :value="index" /> {{ target }}
-      </label>
-      <p v-if="r.native_only">请在请求方窗口上的系统弹窗中确认。此操作只对所选程序生效。</p>
-      <div v-else class="actions">
-        <button type="button" :disabled="busy" @click="decide(r, false)">{{ r.tool === 'cloud_export' ? '仅留本机' : '拒绝操作' }}</button>
-        <button type="button" class="primary" :disabled="busy || (!!r.targets.length && targets[r.approval_id] == null)"
-          @click="decide(r, true)">{{ r.tool === 'cloud_export' ? '仅发送本次结果' : '仅允许本次' }}</button>
-      </div>
-    </article>
+    <ApprovalGroup>
+      <article v-for="r in reviews" :key="r.approval_id" class="module-card">
+        <header><strong>{{ r.client_id }} · {{ r.pairing_id.slice(0, 8) }}</strong>
+          <span>{{ r.tool === 'cloud_inference' ? '确认本轮云端推理' : r.tool === 'cloud_export' ? '确认向云端发送结果' : catalog.find(t => t.name === r.tool)?.title || r.tool }}</span></header>
+        <p>请求 {{ r.request_id }} · {{ r.tool }}</p>
+        <p v-if="r.tool === 'run_host_code'" class="warning">代码将在本机以当前用户权限运行，可读写文件和访问网络。请检查全部代码。</p>
+        <pre dir="ltr">{{ r.summary }}</pre>
+        <label v-for="(target, index) in r.targets" :key="index">
+          <input type="radio" v-model="targets[r.approval_id]" :name="r.approval_id" :value="index" /> {{ target }}
+        </label>
+        <p v-if="r.native_only">请在请求方窗口上的系统弹窗中确认。此操作只对所选程序生效。</p>
+        <div v-else class="actions">
+          <button type="button" :disabled="busy" @click="decide(r, false)">{{ r.tool === 'cloud_export' ? '仅留本机' : '拒绝操作' }}</button>
+          <button type="button" class="primary" :disabled="busy || (!!r.targets.length && targets[r.approval_id] == null)"
+            @click="decide(r, true)">{{ r.tool === 'cloud_export' ? '仅发送本次结果' : '仅允许本次' }}</button>
+        </div>
+      </article>
+    </ApprovalGroup>
     <h4 v-if="suggestions.length">待处理权限提示</h4>
-    <article v-for="s in suggestions" :key="'access-' + s.app.pairing_id" class="module-card">
-      <strong>{{ s.app.client_id }} · {{ s.app.pairing_id.slice(0,8) }}</strong>
-      <p>上次请求缺少{{ s.names }}。本轮未执行，授权后请重新发送。</p>
-      <p v-if="!s.ready" class="warning">当前模式无法授权全部所需工具，请检查模型或离线设置。</p>
-      <div class="actions">
-        <button type="button" :disabled="busy" @click="dismiss(s.app)">忽略</button>
-        <button type="button" class="primary" :disabled="busy || !s.ready" @click="stage(s)">选中所需权限</button>
-      </div>
-    </article>
+    <ApprovalGroup>
+      <article v-for="s in suggestions" :key="'access-' + s.app.pairing_id" class="module-card">
+        <strong>{{ s.app.client_id }} · {{ s.app.pairing_id.slice(0,8) }}</strong>
+        <p>上次请求缺少{{ s.names }}。本轮未执行，授权后请重新发送。</p>
+        <p v-if="!s.ready" class="warning">当前模式无法授权全部所需工具，请检查模型或离线设置。</p>
+        <div class="actions">
+          <button type="button" :disabled="busy" @click="dismiss(s.app)">忽略</button>
+          <button type="button" class="primary" :disabled="busy || !s.ready" @click="stage(s)">选中所需权限</button>
+        </div>
+      </article>
+    </ApprovalGroup>
     <h4>待配对 · {{ state.pending.length }}</h4>
     <p v-if="!state.pending.length">等待连接请求，无需手动复制密钥。</p>
-    <article v-for="p in state.pending" :key="p.pairing_id" class="module-card">
-      <header><strong>{{ p.client_id }}</strong><span>剩余 {{ p.expires_in }} 秒</span></header>
-      <output>{{ p.code.slice(0, 3) }} {{ p.code.slice(3) }}</output>
-      <p>允许使用中枢模型进行对话。调用可能产生模型费用。按需勾选额外权限，具体操作仍受审批策略限制。</p>
-      <AccessPresets :catalog="available(p)" :profiles="profiles" :selected="chosen(p)" :busy="busy" pending
-        @add="add(p, $event)" @clear="set(p, [])" @auto="automatic(p, $event)" />
-      <div class="permissions">
-        <label v-for="tool in available(p).filter(t => !t.policy)" :key="tool.name">
-          <input type="checkbox" :disabled="busy || !(tool.assignable ?? tool.available)" :checked="chosen(p).includes(tool.name)"
-            @change="toggle(p, tool, $event)" />
-          {{ tool.title }}<small>{{ hint(tool) }}</small>
-        </label>
-      </div>
-      <div class="actions">
-        <button type="button" :disabled="busy" @click="review(p, false)">拒绝</button>
-        <button type="button" class="primary" :disabled="busy || !p.expires_in" @click="review(p, true)">
-          {{ chosen(p).length ? '短码一致，允许配对' : '短码一致，仅允许对话' }}
-        </button>
-      </div>
-    </article>
+    <ApprovalGroup>
+      <article v-for="p in state.pending" :key="p.pairing_id" class="module-card">
+        <header><strong>{{ p.client_id }}</strong><span>剩余 {{ p.expires_in }} 秒</span></header>
+        <output>{{ p.code.slice(0, 3) }} {{ p.code.slice(3) }}</output>
+        <p>允许使用中枢模型进行对话。调用可能产生模型费用。按需勾选额外权限，具体操作仍受审批策略限制。</p>
+        <AccessPresets :catalog="available(p)" :profiles="profiles" :selected="chosen(p)" :busy="busy" pending
+          @add="add(p, $event)" @clear="set(p, [])" @auto="automatic(p, $event)" />
+        <div class="permissions">
+          <label v-for="tool in available(p).filter(t => !t.policy)" :key="tool.name">
+            <input type="checkbox" :disabled="busy || !(tool.assignable ?? tool.available)" :checked="chosen(p).includes(tool.name)"
+              @change="toggle(p, tool, $event)" />
+            {{ tool.title }}<small>{{ hint(tool) }}</small>
+          </label>
+        </div>
+        <div class="actions">
+          <button type="button" :disabled="busy" @click="review(p, false)">拒绝</button>
+          <button type="button" class="primary" :disabled="busy || !p.expires_in" @click="review(p, true)">
+            {{ chosen(p).length ? '短码一致，允许配对' : '短码一致，仅允许对话' }}
+          </button>
+        </div>
+      </article>
+    </ApprovalGroup>
     <h4>已配对应用 · {{ state.clients.length }}</h4>
     <article v-for="p in state.clients" :key="p.pairing_id" class="module-card">
       <small v-if="p.instances">已连接 · {{ p.instances }} 个应用实例正在保持中枢运行</small>
@@ -89,6 +95,7 @@
 </template>
 
 <script setup>
+import ApprovalGroup from './ApprovalGroup.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { settingsRequest } from '../composables/useApplicationSettings.js'
 import { toggleTool } from '../utils/mdLink.js'

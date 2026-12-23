@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import secrets
 import time
 import uuid
@@ -29,7 +30,36 @@ class SettingOnce(StrictBody):
     value: StrictFloat | StrictInt | None = Field(default=None, allow_inf_nan=False)
 
 
+class ToolEntry(StrictBody):
+    name: Identifier
+    description: str = Field(min_length=1, max_length=480)
+    parameters: dict = Field(max_length=12)
+
+
+class ToolCatalog(StrictBody):
+    version: Literal[2]
+    refs: list[Digest] = Field(min_length=1, max_length=6)
+    entries: dict[Digest, str] = Field(max_length=6)
+
+    @model_validator(mode='after')
+    def check_entries(self):
+        keys = set(self.refs)
+        if len(keys) != len(self.refs) or not self.entries.keys() <= keys:
+            raise ValueError('invalid catalog delta')
+        if sum(len(v.encode()) for v in self.entries.values()) > 16000:
+            raise ValueError('catalog too large')
+        for key, raw in self.entries.items():
+            if hashlib.sha256(raw.encode()).hexdigest() != key:
+                raise ValueError('catalog digest mismatch')
+            entry = ToolEntry.model_validate_json(raw)
+            if (not entry.name.startswith('ext_') or entry.parameters.get('type') != 'object'
+                    or entry.parameters.get('additionalProperties') is not False):
+                raise ValueError('expected a closed extension schema')
+        return self
+
+
 class Offer(StrictBody):
+    ai_tools: ToolCatalog | None = None
     setting_once: SettingOnce | None = None
     versions: list[int] = Field(min_length=1, max_length=8)
     client_id: Identifier
@@ -46,6 +76,9 @@ class Offer(StrictBody):
 
     @model_validator(mode='after')
     def unique(self):
+        if self.ai_tools and (self.setting_once or self.player or self.revision or self.browser != 'none'
+                              or self.capabilities != ['app.actions.list', 'app.actions.invoke']):
+            raise ValueError('mixed dynamic tool scope')
         if self.setting_once is not None:
             proposal = self.setting_once
             reset = self.capabilities == ['app.settings.reset']
@@ -94,10 +127,12 @@ class Negotiations:
     def __init__(self):
         self.offers = OrderedDict()
         self.receipts = OrderedDict()
+        self.catalogs = OrderedDict()
 
     def clear(self):
         self.offers.clear()
         self.receipts.clear()
+        self.catalogs.clear()
 
     def issue(self, offer, generation, accepted):
         if VERSION not in offer.versions:
@@ -105,6 +140,27 @@ class Negotiations:
         binding = Binding(agreement_id=uuid.uuid4().hex, instance_id=offer.instance_id,
                           scope_id=offer.scope_id, revision=offer.revision)
         now = time.monotonic()
+        if offer.ai_tools is not None:
+            if list(accepted) != offer.capabilities:
+                raise HTTPException(403, {'code': 'ai_catalog_not_granted'})
+            # Per pairing, process, route, space and session. Each agreement
+            # gets its own complete snapshot even when the cache is evicted.
+            scope = (generation, offer.client_id, offer.instance_id, offer.route_id,
+                     offer.space_id, offer.session_id)
+            catalog = offer.ai_tools
+            expiry, cached = self.catalogs.get(scope, (0, {}))
+            available = {**(cached if expiry > now else {}), **catalog.entries}
+            if any(key not in available for key in catalog.refs):
+                raise conflict('ai_catalog_miss')
+            entries = {key: available[key] for key in catalog.refs}
+            if (sum(len(v.encode()) for v in entries.values()) > 16000 or
+                    len({ToolEntry.model_validate_json(v).name for v in entries.values()}) != len(entries)):
+                raise conflict('invalid_catalog')
+            offer = offer.model_copy(update={'ai_tools': catalog.model_copy(update={'entries': entries})})
+            self.catalogs[scope] = (now + TTL, entries)
+            self.catalogs.move_to_end(scope)
+            while len(self.catalogs) > 16:
+                self.catalogs.popitem(last=False)
         for key, old in list(self.offers.items()):
             if old.expires <= now or old.offer.request_id == offer.request_id:
                 self.offers.pop(key)

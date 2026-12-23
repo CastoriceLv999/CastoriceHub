@@ -110,6 +110,9 @@ class Service:
                 raise HTTPException(403, {'code':'independent_pairing_required'})
             return state
 
+        from .model_config import mount_config
+        mount_config(router, self, paired, pairings)
+
         @router.get('/api/v1/host/service')
         async def info(request: Request):
             paired(request)
@@ -122,6 +125,7 @@ class Service:
                        for key, job in active.items() if job.generation == state['generation']
                        for event in job.reviews.values()]
             return JSONResponse(dict(version=1, hub_id=pairings.hub_id, client_id=state['client_id'],
+                                     configuration_version=1 if getattr(self,'configuration',None) else 0,
                                      managed=self.managed, configured=available, provider=route['provider'],
                                      model=route['model'], mode='hybrid' if route.get('hybrid') else route.get('mode'),
                                      offline=bool(route.get('offline')), reviews=reviews,

@@ -64,6 +64,7 @@ dashscope.api_key = api_key
 app = FastAPI(title="Castorice Hub")
 configuration = Configuration(DATA_DIR)
 hub_service = Service()
+hub_service.configuration = configuration
 app.add_middleware(Activity, service=hub_service)
 SETTINGS_ASSETS = DATA_DIR / 'settings-assets'
 SETTINGS_ASSETS.mkdir(exist_ok=True)

@@ -253,6 +253,58 @@ def present(hwnd, image, box, alpha=255):
         delete_dc(dc)
 
 
+ENTER = .560
+EXPAND = .460
+FOLD = .360
+EXIT = .340
+FRAME = 1 / 60
+
+
+def smooth(t):
+    t = min(1., max(0., t))
+    return t * t * (3 - 2 * t)
+
+
+def glide(t):
+    # MD menu curve, with a longer acceleration and one soft return.
+    if t < .62:
+        u = t / .62
+        return 1.12 * u * (.32 + u * (2.36 - 1.68 * u))
+    return 1 + .12 * (1 - smooth((t - .62) / .38))
+
+
+def card_pose(image, progress, leaving=False):
+    # Animate from the leading edge. The reserved side gutter accommodates
+    # overshoot. Keep glyphs at their native resolution once settled.
+    from PIL import Image
+
+    w, h = image.size
+    rest = smooth(progress) if leaving else 1 - glide(progress)
+    width = round(w * (1 - (.075 if leaving else .135) * rest))
+    height = round(h * (1 - (.04 if leaving else .065) * max(0, rest)))
+    if (width, height) == (w, h):
+        return image
+    frame = Image.new('RGBA', image.size)
+    frame.paste(image.resize((width, height), Image.Resampling.BILINEAR), (0, h - height))
+    return frame
+
+
+def reveal_rows(image, height, collapsed, progress):
+    """Keep both the header and action row intact while revealing the middle."""
+    from PIL import Image
+
+    w, h = image.size
+    scale = h / height
+    bottom = round(h - 49 * scale)
+    gap = round((height - collapsed) * scale * (1 - progress))
+    if not gap:
+        return image
+    frame = Image.new('RGBA', image.size)
+    frame.paste(image.crop((0, 0, w, bottom - gap)))
+    frame.paste(image.crop((0, bottom, w, h)), (0, bottom - gap))
+    return frame
+
+
 class Surface:
     def __init__(self, slot):
         self.slot, self.owner = slot, slot.window
@@ -265,7 +317,9 @@ class Surface:
         self.min_seq = 0
         self.icons = {}
         self.fade_start = None
-        self.entered = False
+        self.drawn_height = None
+        self.expand_from = 0
+        self.resize_start = None
 
     def icon_for(self, target):
         # Scope icons, including failed reads, to this specific review.
@@ -314,6 +368,7 @@ class Surface:
         return next((k for k, (l, t, r, b) in self.hits.items() if l <= x < r and t <= y < b), '')
 
     def hide(self):
+        self.resize_start = None
         if self.display:
             show(self.hwnd, 0)
             self.display = None
@@ -340,6 +395,7 @@ class Surface:
             if (
                 not self.display
                 or self.result
+                or self.resize_start is not None or self.fade_start is not None
                 or self.geometry() != self.display
                 or not input_source(C.byref(source))
                 # IMDT_MOUSE, TOUCH, PEN, TOUCHPAD. Reject forwarded and injected events.
@@ -361,13 +417,44 @@ class Surface:
             else:
                 answer = self.view.up(action, now)
                 self.dirty = True
+                if not answer and self.drawn_height and self.view.height != self.drawn_height:
+                    self.resize_start = now
                 if answer and self.slot.commit(self.display[0], answer):
                     self.result = answer
         except Exception:
             self.deny()
         return 0
 
+    def resizing(self, now):
+        # Until the host reserves the new height, keep only the previous
+        # validated frame, inert. Never retain it after a move or lost lease.
+        epoch, layout = self.slot.snapshot()
+        client = self.client()
+        if not layout or not client or not self.display:
+            return False
+        old, _ = placement(layout, client, self.drawn_height)
+        if (epoch, client, old, layout.scale, layout.theme) != self.display:
+            return False
+        elapsed = now - self.resize_start
+        if self.view.height > self.drawn_height:
+            box, state = placement(layout, client, self.view.height)
+            if box or state != 'needs_space' or elapsed >= .35:
+                return False
+            self.slot.report(epoch, state, self.view.height)
+        elif elapsed < FOLD and animations_enabled():
+            frame = reveal_rows(self.image, self.drawn_height, self.view.height, 1 - smooth(elapsed / FOLD))
+            present(self.hwnd, frame, old)
+        else:
+            return False
+        return True
+
     def tick(self):
+        if self.resize_start is not None:
+            if self.resizing(time.monotonic()):
+                if key(0x1B) & 0x8000 and not self.last_escape:
+                    self.deny()
+                return
+            self.resize_start = None
         geometry = self.geometry()
         if not geometry:
             self.hide()
@@ -376,7 +463,10 @@ class Surface:
         epoch, client, box, scale, theme = geometry
         moved = geometry != self.display
         if moved:
-            self.hide()
+            # UpdateLayeredWindow can resize in place without a blank frame.
+            if not self.display or client != self.display[1] or box[:3] != self.display[2][:3]:
+                self.hide()
+            self.fade_start = None
             self.view.reset_input(now)
             self.last_escape = bool(key(0x1B) & 0x8000)
             self.display = geometry
@@ -385,7 +475,7 @@ class Surface:
             self.deny()
             return
         self.last_escape = escape
-        hover = self.hit()
+        hover = '' if self.fade_start is not None or moved else self.hit()
         if self.view.pressed and hover != self.view.pressed[0]:
             self.view.pressed = None
         if moved or self.dirty or hover != self.hover:
@@ -395,9 +485,10 @@ class Surface:
                 self.hide()
                 return
             self.dirty = False
-            if moved and not self.entered:
-                self.entered = True
-                if animations_enabled():
+            if self.drawn_height != self.view.height:
+                self.expand_from = self.drawn_height or 0
+                self.drawn_height = self.view.height
+                if self.drawn_height > self.expand_from and animations_enabled():
                     self.fade_start = time.monotonic()
             self.present_frame(box)
             if moved:
@@ -407,18 +498,29 @@ class Surface:
                 self.view.reset_input(time.monotonic())
         elif self.fade_start is not None:
             self.present_frame(box)
-        state = 'visible' if time.monotonic() >= self.view.ready_at else 'settling'
+        state = 'visible' if self.fade_start is None and time.monotonic() >= self.view.ready_at else 'settling'
         self.slot.report(epoch, state, self.view.height)
 
     def present_frame(self, box):
-        # First appearance only. Reflow/scroll must not replay the animation.
+        # Animate inside the validated rectangle during the input settle
+        # period. Never move the HWND, replay on scroll, or reuse stale text.
         alpha = 255
+        image = self.image
         if self.fade_start is not None:
-            t = min(1.0, (time.monotonic() - self.fade_start) / 0.105)
-            alpha = round(255 * (1 - (1 - t) ** 3))
+            duration = EXPAND if self.expand_from else ENTER
+            t = min(1.0, (time.monotonic() - self.fade_start) / duration)
+            if not self.expand_from:
+                alpha = round(255 * smooth(t / .70))
+            if image is not None and t < 1:
+                if 0 < self.expand_from < self.drawn_height:
+                    # Reveal the new rows between a stationary header and
+                    # the action strip. Clip rather than stretch their text.
+                    image = reveal_rows(image, self.drawn_height, self.expand_from, smooth(t))
+                elif not self.expand_from:
+                    image = card_pose(image, t)
             if t >= 1:
                 self.fade_start = None
-        present(self.hwnd, self.image, box, alpha)
+        present(self.hwnd, image, box, alpha)
 
     def run(self):
         previous = dpi(-4)  # per-monitor v2, physical pixels
@@ -453,6 +555,7 @@ class Surface:
             msg = W.MSG()
             started = time.monotonic()
             while not self.slot.stop.is_set() and not self.result:
+                frame_start = time.monotonic()
                 if not is_window(self.hwnd) or not is_window(self.owner.hwnd):
                     self.slot.failure = 'unavailable'
                     self.deny()
@@ -467,7 +570,9 @@ class Surface:
                     dispatch(C.byref(msg))
                 if not self.result:
                     self.tick()
-                self.slot.stop.wait(0.018)
+                if not self.result:
+                    moving = self.fade_start is not None or self.resize_start is not None
+                    self.slot.stop.wait(max(.001, FRAME - (time.monotonic() - frame_start)) if moving else .018)
             if (
                 self.image
                 and self.display
@@ -475,11 +580,16 @@ class Surface:
                 and not self.slot.stop.is_set()
                 and animations_enabled()
             ):
-                for alpha in (200, 145, 95, 48):
+                start = time.monotonic()
+                while True:
+                    now = time.monotonic()
+                    t = (now - start) / EXIT
+                    if t >= 1:
+                        break
                     if self.client() != self.display[1] or self.slot.stop.is_set():
                         break
-                    present(self.hwnd, self.image, self.display[2], alpha)
-                    self.slot.stop.wait(0.018)
+                    present(self.hwnd, card_pose(self.image, t, True), self.display[2], round(255 * (1 - smooth(t))))
+                    self.slot.stop.wait(max(.001, FRAME - (time.monotonic() - now)))
             return self.result
         finally:
             if self.hwnd:

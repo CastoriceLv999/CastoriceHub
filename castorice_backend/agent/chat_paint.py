@@ -32,13 +32,15 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     width = min(300, pixel_width / scale - 32)
     height = view.height
     dark = theme == 'dark'
-    fg, muted = ('#FAFAFC', '#C2C5CF') if dark else ('#20232D', '#555D6D')
-    soft = '#464955' if dark else '#E5E8EF'
-    accent = '#C3CEFF' if dark else '#465992'
-    warning = '#FFD191' if dark else '#865011'
-    rule = (127, 132, 152, 104) if dark else (169, 177, 193, 108)
+    # MD already blurs the wallpaper. Composite over that material instead
+    # of sampling the desktop or asking the client for arbitrary colours.
+    fg, muted = ('#FBFCFF', '#DFE9F6') if dark else ('#111C2C', '#283C54')
+    soft = (64, 90, 124, 160) if dark else (174, 202, 230, 170)
+    accent = '#BBDDFF' if dark else '#164F87'
+    warning = '#FFE0AB' if dark else '#783D07'
+    rule = (205, 227, 255, 109) if dark else (43, 79, 120, 102)
     top, bottom = (
-        ((51, 53, 61, 185), (34, 37, 45, 198)) if dark else ((255, 255, 255, 218), (245, 246, 249, 205))
+        ((22, 36, 57, 135), (13, 26, 46, 159)) if dark else ((238, 246, 255, 158), (218, 233, 249, 144))
     )
     factor = max(1, round(3 / scale))
     s = factor * scale
@@ -62,7 +64,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     d.rounded_rectangle(
         rect(0, 0, width, height),
         p(12),
-        outline=(140, 145, 161, 94) if dark else (155, 165, 181, 85),
+        outline=rule,
         width=p(1),
     )
     hits = {}
@@ -92,7 +94,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     def btn(key, x, y, w, h, label, fill=None, edge=None, sz=13):
         hit(key, x, y, w, h)
         if hover == key:
-            fill = soft
+            fill = ((129, 41, 59, 204) if dark else (255, 201, 207, 203)) if key == 'deny' else soft
         if fill or edge:
             box(x, y, w, h, 9, fill, edge)
         text(x + w / 2, y + h / 2, label, sz, fg if hover == key else muted, False, True)
@@ -136,7 +138,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
         line([(dx + 32, 27 - 1.7 * v), (dx + 35.5, 27 + 1.7 * v), (dx + 39, 27 - 1.7 * v)], muted, 1.25)
     hit('close', width - 35, 13, 27, 28)
     if hover == 'close':
-        box(width - 35, 13, 27, 28, 7, soft)
+        box(width - 35, 13, 27, 28, 7, (129, 41, 59, 204) if dark else (255, 201, 207, 203))
     line([(width - 25.5, 23), (width - 17.5, 31)], muted, 1.25)
     line([(width - 25.5, 31), (width - 17.5, 23)], muted, 1.25)
     y = 51
@@ -190,15 +192,15 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     elif view.menu:
         mw = min(225, width - 24)
         mx = width - 12 - mw
-        box(mx, y, mw, 82, 9, '#23262E' if dark else '#FFFFFF', rule)
+        box(mx, y, mw, 82, 9, (13, 27, 48, 179) if dark else (229, 241, 253, 186), rule)
         for i, key in enumerate(('once', 'always')):
             yy = y + 4 + 37 * i
             hit(key, mx + 4, yy, mw - 8, 37)
             checked = view.always == bool(i)
             if checked or hover == key:
-                fill = soft if not checked else ('#373F54' if dark else '#EAF0FF')
+                fill = soft if not checked else ((32, 74, 119, 192) if dark else (173, 210, 246, 193))
                 if checked and i:
-                    fill = '#504133' if dark else '#FFF1DB'
+                    fill = (93, 61, 34, 209) if dark else (255, 222, 173, 203)
                 box(mx + 4, yy, mw - 8, 37, 6, fill)
             if checked:
                 line(
@@ -237,14 +239,21 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     text(30, y + 15, brand, 11, muted)
     btn('deny', x - 57, y, 50, 31, '拒绝', sz=12)
     disabled = multi and view.index is None or view.menu
-    fill, ink = ('#BCCAFA', '#1C2646') if dark else ('#495E9D', '#FFFFFF')
-    if view.always:
-        fill, ink = ('#F7C88B', '#402B12') if dark else ('#905516', '#FFFFFF')
+    # Always keep a visible distinction between a one-time and a lasting grant.
+    ink = '#F4F9FF' if dark else '#073D71'
+    fill = (17, 69, 123, 169) if dark else (154, 203, 250, 182)
+    border = (137, 200, 255, 199) if dark else (36, 103, 167, 158)
     if disabled:
-        fill, ink = ('#41444F', '#B9BDC9') if dark else ('#DFE2E9', '#626876')
+        fill, ink, border = top, muted, rule
+    elif view.always:
+        ink = warning
+        fill = (97, 58, 18, 191) if dark else (255, 220, 169, 204)
+        border = (255, 204, 128, 198) if dark else (154, 80, 13, 161)
+        if hover == 'approve':
+            fill = (121, 68, 10, 230) if dark else (255, 207, 137, 231)
     elif hover == 'approve':
-        fill = ('#FFDBA8' if dark else '#794309') if view.always else ('#D0DAFF' if dark else '#394E8D')
-    box(x, y, w, 31, 8, fill)
+        fill = (20, 88, 157, 224) if dark else (141, 195, 249, 226)
+    box(x, y, w, 31, 8, fill, border)
     if not disabled:
         hit('approve', x, y, 95, 31)
     text(x + 47.5, y + 15.5, '始终允许该应用' if view.always else '仅允许本次', 12, ink, True, True)
@@ -252,10 +261,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
         hit('menu', x + 95, y, 31, 31)
         if hover == 'menu':
             box(x + 97, y + 2, 27, 27, 6, soft)
-        edge = tuple(
-            round(a * 0.73 + b * 0.27) for a, b in zip(bytes.fromhex(fill[1:]), bytes.fromhex(ink[1:]))
-        )
-        line([(x + 95, y + 7), (x + 95, y + 24)], edge, 1)
+        line([(x + 95, y + 7), (x + 95, y + 24)], border, 1)
         v = -1 if view.menu else 1
         line(
             [(x + 106, y + 15.5 - 2 * v), (x + 110, y + 15.5 + 2 * v), (x + 114, y + 15.5 - 2 * v)],

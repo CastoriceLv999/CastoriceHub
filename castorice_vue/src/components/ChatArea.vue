@@ -64,36 +64,38 @@
                 <progress v-else-if="step.tool === 'mcp_install' && step.status === 'running' && step.detail" :aria-label="step.label"></progress>
               </li>
             </ol>
-            <div v-for="approval in pendingApprovals(msg)" :key="approval.id" class="approval-card" role="group" :aria-label="label('需要你的确认', 'Approval needed')">
-              <strong v-if="approval.tool === 'cloud_inference'">{{ label('确认本轮云端推理', 'Review cloud inference') }}</strong>
-              <strong v-else-if="approval.tool === 'cloud_export'">{{ label('确认向云端发送本机工具结果', 'Share local result with cloud provider') }}</strong>
-              <strong v-else>{{ label('需要你的确认：', 'Approval needed: ') }}{{ toolTitle(approval.tool, lang) }}</strong>
-              <template v-if="approval.tool === 'run_host_code'">
-                <p class="host-warning">{{ codeReview(approval.summary).warning }}</p>
-                <pre class="host-source" dir="ltr" tabindex="0">{{ codeReview(approval.summary).source }}</pre>
-              </template>
-              <pre v-else>{{ pretty(parsed(approval.summary)) }}</pre>
-              <div v-if="approval.targets?.length" class="approval-targets">
-                <label v-for="(target, index) in approval.targets" :key="index" class="approval-target">
-                  <input v-model="approval.targetIndex" type="radio" :name="'approval-' + approval.id" :value="index" :disabled="approval.state !== 'pending'" />
-                  <span>{{ target }}</span>
-                </label>
-              </div>
-              <p v-if="approval.choices?.includes('always') && approval.choices.includes('once')">
-                {{ label('“始终允许”只记住这个目标。可在设置 → 数据与隐私中撤销。', 'Always allow remembers this target. Revoke it in Settings → Data and privacy.') }}
-              </p>
-              <p v-if="approval.cost">{{ label('预计费用约 ', 'Estimated cost: about ') }}{{ formatCost(approval.cost.amount, approval.cost.currency, lang) }}{{ label('（估算，按设置中的费用上限检查）', ' (estimate; checked against the cost caps in Settings)') }}</p>
-              <p v-if="approval.error" class="approval-error" role="alert">{{ approval.error }}</p>
-              <div class="approval-actions">
-                <template v-if="approval.choices?.length">
-                  <button v-if="approval.choices.includes('always')" type="button" :disabled="!canApprove(approval)" @click="accept(approval, 'always')">{{ label('始终允许', 'Always allow') }}</button>
-                  <button v-if="approval.choices.includes('once')" type="button" :disabled="!canApprove(approval)" @click="accept(approval, 'once')">{{ approval.tool === 'mcp_install' ? label('安装并继续', 'Install and continue') : approval.tool === 'mcp_activate' ? label('仅本轮加载', 'Load for this turn') : label('仅本次', 'Allow once') }}</button>
-                  <button v-if="approval.choices.includes('session')" type="button" :disabled="!canApprove(approval)" @click="accept(approval, 'session')">{{ label('仅本次会话允许', 'Allow for this session') }}</button>
+            <ApprovalGroup v-if="msg.approvals?.length">
+              <div v-for="approval in pendingApprovals(msg)" :key="approval.id" class="approval-card" role="group" :aria-label="label('需要你的确认', 'Approval needed')">
+                <strong v-if="approval.tool === 'cloud_inference'">{{ label('确认本轮云端推理', 'Review cloud inference') }}</strong>
+                <strong v-else-if="approval.tool === 'cloud_export'">{{ label('确认向云端发送本机工具结果', 'Share local result with cloud provider') }}</strong>
+                <strong v-else>{{ label('需要你的确认：', 'Approval needed: ') }}{{ toolTitle(approval.tool, lang) }}</strong>
+                <template v-if="approval.tool === 'run_host_code'">
+                  <p class="host-warning">{{ codeReview(approval.summary).warning }}</p>
+                  <pre class="host-source" dir="ltr" tabindex="0">{{ codeReview(approval.summary).source }}</pre>
                 </template>
-                <button v-else type="button" :disabled="!canApprove(approval)" @click="accept(approval)">{{ label('批准', 'Approve') }}</button>
-                <button type="button" :disabled="approval.state !== 'pending'" @click="emit('approve', { approvalId: approval.id, approved: false })">{{ label('拒绝', 'Decline') }}</button>
+                <pre v-else>{{ pretty(parsed(approval.summary)) }}</pre>
+                <div v-if="approval.targets?.length" class="approval-targets">
+                  <label v-for="(target, index) in approval.targets" :key="index" class="approval-target">
+                    <input v-model="approval.targetIndex" type="radio" :name="'approval-' + approval.id" :value="index" :disabled="approval.state !== 'pending'" />
+                    <span>{{ target }}</span>
+                  </label>
+                </div>
+                <p v-if="approval.choices?.includes('always') && approval.choices.includes('once')">
+                  {{ label('“始终允许”只记住这个目标。可在设置 → 数据与隐私中撤销。', 'Always allow remembers this target. Revoke it in Settings → Data and privacy.') }}
+                </p>
+                <p v-if="approval.cost">{{ label('预计费用约 ', 'Estimated cost: about ') }}{{ formatCost(approval.cost.amount, approval.cost.currency, lang) }}{{ label('（估算，按设置中的费用上限检查）', ' (estimate; checked against the cost caps in Settings)') }}</p>
+                <p v-if="approval.error" class="approval-error" role="alert">{{ approval.error }}</p>
+                <div class="approval-actions">
+                  <template v-if="approval.choices?.length">
+                    <button v-if="approval.choices.includes('always')" type="button" :disabled="!canApprove(approval)" @click="accept(approval, 'always')">{{ label('始终允许', 'Always allow') }}</button>
+                    <button v-if="approval.choices.includes('once')" type="button" :disabled="!canApprove(approval)" @click="accept(approval, 'once')">{{ approval.tool === 'mcp_install' ? label('安装并继续', 'Install and continue') : approval.tool === 'mcp_activate' ? label('仅本轮加载', 'Load for this turn') : label('仅本次', 'Allow once') }}</button>
+                    <button v-if="approval.choices.includes('session')" type="button" :disabled="!canApprove(approval)" @click="accept(approval, 'session')">{{ label('仅本次会话允许', 'Allow for this session') }}</button>
+                  </template>
+                  <button v-else type="button" :disabled="!canApprove(approval)" @click="accept(approval)">{{ label('批准', 'Approve') }}</button>
+                  <button type="button" :disabled="approval.state !== 'pending'" @click="emit('approve', { approvalId: approval.id, approved: false })">{{ label('拒绝', 'Decline') }}</button>
+                </div>
               </div>
-            </div>
+            </ApprovalGroup>
             <div class="message-surface">
               <form v-if="editingMessage === msg" class="message-editor" @submit.prevent="saveEdit(index)">
                 <textarea v-model="editText" :aria-label="label('编辑问题', 'Edit question')" rows="4" @keydown.esc.prevent="editingMessage = null"></textarea>
@@ -153,6 +155,7 @@
 </template>
 
 <script setup>
+import ApprovalGroup from './ApprovalGroup.vue'
 import { computed, inject, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import MessageContent from './MessageContent.vue'
 import CitationViewer from './CitationViewer.vue'

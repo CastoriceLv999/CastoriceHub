@@ -81,7 +81,8 @@ from providers.ollama_responses import DEFAULT_OLLAMA_URL, OllamaResponsesModel
 from . import events as ev
 from . import planning
 from .bilibili import OfficialSearch, VideoSearch, official_account, wants_navigation
-from . import video_session as video
+from . import video_session as video, media_agent, series_session
+from .bilibili import video_query
 from .desktop import close_request
 from .skills import Selection
 from .routing import Router
@@ -597,6 +598,21 @@ class Turn:
                     yield ev.StepEnd(step_id=sid, status='completed', summary=self._direct_reply,
                                      output=self._access_notice)
                 yield ev.TextDelta(text=self._direct_reply)
+            elif (not self._team and not self._steering and not self._attachments and not self._sources
+                  and isinstance(self._tools.get('host_video_series'), ClientTool)
+                  and (navigation := series_session.intent(question))):
+                self._last_request = True
+                async with aclosing(self._navigate_series(navigation, question)) as stream:
+                    async for event in stream:
+                        yield event
+            elif (not self._team and not self._steering and not self._attachments and not self._sources
+                  and isinstance(self._tools.get('host_video_series'), ClientTool)
+                  and (media_request := media_agent.parse(question)) and media_request.kind == 'video'
+                  and not isinstance(search, VideoSearch) and (media_request.action == 'list' or self._native_player())):
+                self._last_request = True
+                async with aclosing(self._media_series(media_request, media_request.title)) as stream:
+                    async for event in stream:
+                        yield event
             elif self._direct_app and not self._steering and self._app_guard and not self._sources:
                 self._last_request = True
                 async with aclosing(self._direct_step(self._launch_tool, {'name': self._direct_app})) as stream:
@@ -646,6 +662,14 @@ class Turn:
                         yield event
                         if isinstance(event, ev.StepEnd):
                             yield ev.TextDelta(text=event.summary)
+            elif (not self._team and not self._steering and not self._attachments and not self._sources
+                  and not isinstance(search, VideoSearch) and isinstance(self._tools.get('host_video_search'), ClientTool)
+                  and self._native_player() and wants_navigation(question)
+                  and (topic := video_query(question)) and '最新' not in topic):
+                self._last_request = True
+                async with aclosing(self._host_named_video(topic)) as stream:
+                    async for event in stream:
+                        yield event
             elif isinstance(search, VideoSearch) and wants_navigation(question) and not self._team:
                 self._last_request = True
                 async with aclosing(self._open_video(search)) as stream:
@@ -1044,6 +1068,76 @@ class Turn:
         yield ev.TextDelta(text=summary(dict(state='opened' if state=='unknown' else state, action=action,
                                              fullscreen=output.get('fullscreen')), self._lang))
 
+    async def _host_named_video(self, topic):
+        async with aclosing(self._direct_step(self._tools['host_video_search'], {'query':topic})) as stream:
+            async for event in stream:
+                yield event
+        if event.status != 'completed':
+            yield ev.TextDelta(text=event.summary)
+            return
+        rows = [r for r in self._tool_state.get('host.search', [])
+                if video.provider(r['url']) == 'bilibili' and self._native_player(r['url'])]
+        if len(rows) != 1:
+            listing = '\n'.join(f"{i}. {r['title']}" for i, r in enumerate(rows[:5], 1))
+            yield ev.TextDelta(text=listing or ('未核实匹配的视频。' if self._lang == 'zh-CN' else 'No verified video.'))
+            return
+        self._tool_state['host.title'] = rows[0]['title']
+        async with aclosing(self._video_destination(rows[0]['url'], allow_mcp=False, prefix=rows[0]['title'] + '\n')) as stream:
+            async for event in stream:
+                yield event
+
+    async def _navigate_series(self, op, question):
+        spec = self._tools['host_video_series']
+        async with aclosing(self._direct_step(spec, {'query':question})) as stream:
+            async for event in stream:
+                yield event
+        if event.status != 'completed':
+            yield ev.TextDelta(text=event.summary)
+            return
+        session = self._tool_state.pop('host.series', None)
+        rows = self._tool_state.get('host.search', [])
+        if not session:
+            yield ev.TextDelta(text='没有可用的播放会话，请提供片名。')
+            return
+        if op in series_session.READ:
+            yield ev.TextDelta(text=series_session.describe(op, session))
+            return
+        if (len(rows) != 1 or not series_session.verify(question, session)
+                or video.provider(rows[0]['url']) != session.provider
+                or not self._native_player(rows[0]['url'])):
+            yield ev.TextDelta(text='未核实目标剧集，保留当前播放。')
+            return
+        item = rows[0]
+        self._tool_state['host.title'] = item['title']
+        async with aclosing(self._video_destination(item['url'], allow_mcp=False, prefix=item['title'] + '\n')) as stream:
+            async for event in stream:
+                yield event
+
+    async def _media_series(self, request, question):
+        # The approved catalogue and the player are separate host capabilities.
+        spec = self._tools['host_video_series']
+        async with aclosing(self._direct_step(spec, {'query': question.strip()})) as stream:
+            async for event in stream:
+                yield event
+        if event.status != 'completed':
+            yield ev.TextDelta(text=event.summary)
+            return
+        hits = media_agent.select_video(request, self._tool_state.get('host.search', []))
+        if not hits:
+            yield ev.TextDelta(text='未核实对应正片，请补充平台或集数。' if self._lang == 'zh-CN' else 'No verified match.')
+            return
+        if request.action == 'list' or len(hits) > 1:
+            yield ev.TextDelta(text='\n'.join(f"{i}. {r['title']}" for i, r in enumerate(hits[:5], 1)))
+            return
+        item = hits[0]
+        if not self._native_player(item['url']):
+            yield ev.TextDelta(text='当前播放器不支持此来源。' if self._lang == 'zh-CN' else 'Unsupported player source.')
+            return
+        self._tool_state['host.title'] = item['title']
+        async with aclosing(self._video_destination(item['url'], allow_mcp=False, prefix=item['title'] + '\n')) as stream:
+            async for event in stream:
+                yield event
+
     async def _open_video(self, search: VideoSearch) -> AsyncIterator[ev._Event]:
         """Pass an exact search result to the approved browser. Report only its receipt."""
         async with aclosing(self._direct_step(search, {'query':search.query})) as stream:
@@ -1053,12 +1147,21 @@ class Turn:
             yield ev.TextDelta(text=event.summary)
             return
         item = next(iter(event.output['videos']), None)
+        if not item and self._native_player():
+            yield ev.TextDelta(text=event.summary)
+            return
         url = item['url'] if item else event.output['search_page']
         label = self._tool_state['bili.destinations'][url]
         self._tool_state['host.title'] = label
         label = re.sub(r'([\\\[\]<>*_\x60])', r'\\\1', label)
         label += f" [{item['cite']}]" if item else ''
         report = f'{event.summary}\n\n{label}\n\n{url}\n\n'
+        if item and url.startswith('https://www.bilibili.com/zh-Hans/video/'):
+            canonical = url.replace('/zh-Hans/video/', '/video/', 1)
+            if self._native_player(canonical):
+                url = canonical
+                self._tool_state['bili.destinations'][url] = label
+                report = label + '\n'
         async with aclosing(self._video_destination(url, playable=bool(item), prefix=report)) as stream:
             async for event in stream:
                 yield event

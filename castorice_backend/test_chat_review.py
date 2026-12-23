@@ -50,6 +50,59 @@ class ReviewTests(unittest.TestCase):
         self.assertIsNone(s.update(self.frame.model_copy(update={'seq': 6})))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows native card')
+    def test_resize_is_inert_and_stays_in_verified_slot(self):
+        from agent import chat_window as ui
+
+        client = (0, 0, 700, 600)
+        surface = ui.Surface(self.slot)
+        surface.client = lambda: client
+        self.slot.update(self.frame)
+        surface.view.menu = True
+        height = surface.drawn_height = surface.view.height
+        box, _ = placement(self.frame, client, height)
+        surface.display = self.slot.epoch, client, box, self.frame.scale, self.frame.theme
+        surface.image, _ = ui.paint(surface.view, box[2], self.frame.scale, self.frame.theme)
+        surface.view.menu = False
+        surface.resize_start = 1
+        with patch.object(ui, 'animations_enabled', return_value=True), patch.object(ui, 'present') as send:
+            self.assertTrue(surface.resizing(1.07))
+            frame = send.call_args.args[1]
+            self.assertEqual(frame.size, surface.image.size)
+            self.assertTrue(125 < frame.getbbox()[3] < frame.height)
+            self.assertFalse(surface.resizing(1 + ui.FOLD + .01))
+            self.slot.update(self.frame.model_copy(update={'visible': False, 'seq': 2}))
+            self.assertFalse(surface.resizing(1.08))
+            send.assert_called_once()
+        self.assertIsNone(self.slot.committed)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows native card')
+    def test_glass_polarity_and_scope(self):
+        from PIL import Image
+        from agent.chat_paint import paint
+
+        view = Controls(self.slot)
+        for theme, wall in [('dark', '#697383'), ('light', '#d6cab7')]:
+            view.menu = view.always = False
+            card, hits = paint(view, 332, 1, theme)
+            for xy in [(93, 48), (173, 64)]:
+                self.assertLess(card.getpixel(xy)[3], 220)
+            for hover in ('deny', 'approve', 'menu', 'close'):
+                hovered, areas = paint(view, 332, 1, theme, hover)
+                self.assertEqual(areas, hits)
+                self.assertNotEqual(card.tobytes(), hovered.tobytes())
+            view.always = True
+            persistent, areas = paint(view, 332, 1, theme)
+            self.assertEqual(areas, hits)
+            self.assertNotEqual(persistent.getpixel((173, 64)), card.getpixel((173, 64)))
+            view.menu = True
+            menu, areas = paint(view, 332, 1, theme)
+            self.assertNotIn('approve', areas)
+            self.assertLess(menu.getpixel((81, 92))[3], 240)
+            base = Image.new('RGBA', card.size, wall)
+            r, g, b, _ = Image.alpha_composite(base, card).getpixel((93, 48))
+            self.assertEqual(max(r, g, b) < 145, theme == 'dark')
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows native card')
     def test_compact_dimensions_theme_and_menu(self):
         from agent.chat_paint import paint
         from agent.chat_window import Surface
@@ -99,13 +152,24 @@ class ReviewTests(unittest.TestCase):
         s.fade_start = 1.0
         with (
             patch.object(ui, 'present') as present,
-            patch.object(ui.time, 'monotonic', side_effect=[1.03, 1.14]),
+            patch.object(ui.time, 'monotonic', side_effect=[1.10, 1.20, 1 + ui.ENTER + .01]),
         ):
             s.present_frame(None)
-            self.assertLess(present.call_args.args[-1], 255)
+            self.assertLess(present.call_args.args[-1], 70)
+            s.present_frame(None)
+            self.assertTrue(105 < present.call_args.args[-1] < 160)
             s.present_frame(None)
             self.assertEqual(present.call_args.args[-1], 255)
             self.assertIsNone(s.fade_start)
+
+    def test_menu_motion_curve(self):
+        from agent import chat_window as ui
+        self.assertAlmostEqual(ui.glide(0), 0)
+        self.assertAlmostEqual(ui.glide(1), 1)
+        self.assertTrue(1 < ui.glide(.62) < 1.15)
+        self.assertLess(ui.smooth(.1 / ui.EXPAND), .2)
+        self.assertLess(ui.smooth(.1 / ui.FOLD), .3)
+        self.assertGreater(ui.EXIT, .3)
 
     def test_native_button_contract(self):
         v = Controls(self.slot)

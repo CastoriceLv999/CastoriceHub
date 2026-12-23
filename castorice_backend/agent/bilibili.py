@@ -364,7 +364,7 @@ def _matches(html: str, query: str) -> list[dict]:
 
 
 _DEMO = ('角色演示', '角色展示', '角色实机战斗', '角色实机演示', '实机演示', '战斗演示')
-_TOPIC = re.compile(r'(.+?)\s*(' + '|'.join((*_DEMO, '角色PV', '角色短片')) + ')', re.I)
+_TOPIC = re.compile(r'(.+?)\s*(' + '|'.join((*_DEMO, '角色PV', '角色短片', '角色预告', 'PV')) + ')', re.I)
 
 
 def _topic(query: str) -> tuple[str, str, str] | None:
@@ -416,10 +416,17 @@ async def _verified_video(client: httpx.AsyncClient, name: str, subject: str, ki
         # Older uploads may have fallen off the channel's first page. Bound detail requests.
         html = await _page(client, _SEARCH, keyword=f'{name} {subject} {kind}')
         candidates = {bv: t for bv, t in _titles(html) if matches(t)}
+        if not candidates:
+            # The publisher may call a demonstration 实机战斗. Broaden retrieval only;
+            # preserve the requested category and UID check on each candidate.
+            html = await _page(client, _SEARCH, keyword=f'{name} {subject}')
+            candidates = {bv: t for bv, t in _titles(html) if matches(t)}
     for bvid in sorted(candidates, key=lambda bv: kind not in _key(candidates[bv]))[:2]:
         url = f'https://www.bilibili.com/zh-Hans/video/{bvid}/'
         video = _state(await _page(client, url))['videoData']
-        if (video['bvid'] == bvid and video['title'] == candidates[bvid] and video['state'] == 0
+        if (video['bvid'] == bvid and isinstance(video['title'], str) and 0 < len(video['title']) <= 200
+                and not any(unicodedata.category(c).startswith('C') for c in video['title'])
+                and matches(video['title']) and video['state'] == 0
                 and video['owner']['mid'] == publisher.mid and _key(video['owner']['name']) == _key(name)):
             return [{'title': video['title'], 'url': url, 'publisher': publisher.name, 'uid': publisher.mid}]
     return []

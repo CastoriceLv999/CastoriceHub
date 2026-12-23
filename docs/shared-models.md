@@ -1,0 +1,28 @@
+# 共享 Agent 模型与 API v1
+
+Hub 1.7.0-preview.9 起，同一个 Windows 用户和 Hub 实例中，已独立配对的宿主共享 Agent 默认推理配置。各宿主必须保持独立的 client_id 和配对凭据。不会同步私人对话、文档、工具授权或个人资料。其他应用需要接入 Hub 才能使用，不能跨设备复制凭据。
+
+## 调用流程
+
+在 sdk/go 中通过既有 Pair 或 Restore 后的 Link.Connect 建立客户端，校验 Service.ConfigurationVersion == 1。只有人主动点击保存时才调用 SetModelConfig，并传入本进程前台窗口句柄。Hub 对发起进程、配对、修订号进行校验，使用原生窗口确认一次。开发服务器没有原生确认能力时拒绝写入。不要把接口暴露给大模型。
+
+~~~go
+cfg, err := client.ModelConfig(ctx)
+if err != nil { return err }
+choice := hub.ModelChange{
+    Revision: cfg.Revision, Mode: "modelbest",
+    ModelBestModel: cfg.Vision[0], OwnerWindow: hwnd,
+    APIKey: input, // 用户新输入的密钥。空值保持已存密钥
+}
+saved, err := client.SetModelConfig(ctx, choice)
+if err != nil { return err } // 409 重新载入，禁止自动重发
+return showSaved(saved)
+~~~
+
+使用前应确认 Vision 列表非空。WatchModelConfig(ctx, 6*time.Second, callback) 首次返回快照，随后按修订号与可用状态变化通知。界面隐藏时取消上下文。已编辑内容发生版本冲突时提示重新载入，不能自动覆盖。
+
+## HTTP
+
+使用 SDK 自带回环身份核验和配对认证。GET /api/v1/host/configuration 只返回版本、修订号、模式、模型选项、凭据是否存在和验证状态。POST 同路径提交 revision、owner_window、mode。允许 local、offline、hybrid、cloud（百炼）、modelbest（面壁）。hybrid 额外提供 provider 为 dashscope 或 modelbest。可选 local_model、modelbest_model、api_key、allow_points、verify_tools。面壁文本模型需要明显的积分确认。勾选验证时会向面壁发送合成的工具请求，未通过时不保存。未验证的密钥不代表可用。
+
+成功返回新快照。403 未授权或未获原生确认，408 确认超时，409 配置已更新，422 参数或模型不合法，502 工具验证失败。写入无回执先重新读取。不要记录请求体、API Key 或配对密钥。仅支持固定服务端点，配置文件由 Hub 按 Windows 用户保护。

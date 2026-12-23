@@ -415,6 +415,12 @@ def agent_router(
             if launch_tool:
                 direct_app, notice = app_policy.direct_app, None
                 privileged = True
+        if automatic and not attachments and not sources and not group:
+            from .media_agent import parse as media_request
+            if media_request(prompt) is not None:
+                # A missing player should never turn a song title into an app lookup.
+                direct_app = ''
+                tools = [t for t in tools if t.name not in ('launch_app','search_apps','close_app')]
         if direct_app:
             launch_tool = launch_tool or next(t for t in tools if t.name == 'launch_app')
             tools = []

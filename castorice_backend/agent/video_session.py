@@ -14,7 +14,7 @@ from .browser_intent import normalized
 from .md_protocol import Identifier, StrictBody
 
 
-Provider = Literal['bilibili', 'mango', 'tencent', 'iqiyi', 'youku', 'web']
+Provider = Literal['bilibili', 'mango', 'tencent', 'iqiyi', 'youku', 'yangshipin', 'web']
 CONTROL = {'pause': 'video.control', 'play': 'video.control', 'status': 'video.status',
            'fullscreen': 'video.fullscreen', 'exit_fullscreen': 'video.fullscreen'}
 
@@ -34,6 +34,9 @@ class Player(StrictBody):
 def provider(url):
     parsed = urlsplit(url)
     host = parsed.hostname
+    if (parsed.scheme == 'https' and parsed.netloc == 'www.yangshipin.cn' and parsed.path == '/video'
+            and re.fullmatch(r'vid=[A-Za-z0-9]{6,32}&cid=[A-Za-z0-9]{6,32}', parsed.query)):
+        return 'yangshipin'
     for domain, path, name in (
         (('www.bilibili.com', 'bilibili.com', 'm.bilibili.com'), r'/video/BV1[A-Za-z0-9]{9}/?', 'bilibili'),
         (('www.mgtv.com',), r'/b/\d+/\d+\.html', 'mango'),

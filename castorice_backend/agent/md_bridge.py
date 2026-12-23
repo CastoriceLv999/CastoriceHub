@@ -340,6 +340,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         return JSONResponse({'version': 1, 'protocol': PROTOCOL_VERSION, 'team_protocol': TEAM_PROTOCOL, **route,
                              'host_protocol': dict(host_tools.discovery(set(json.loads(state['tools'])), snapshot,
                                                                      paired='pairing_id' in state.keys()),
+                                                   media_agent=int('pairing_id' in state.keys()),
+                                                   series_session=int('pairing_id' in state.keys()),
+                                                   ai_tools=2 if 'pairing_id' in state.keys() and not host_tools.reason('app.actions.invoke', snapshot) else 0,
                                                    setting_once=int('pairing_id' in state.keys()
                                                                     and state['client_id'] == 'castorice-md'
                                                                     and not host_tools.reason('app.settings.set', snapshot))),
@@ -596,6 +599,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             raise HTTPException(403, '工具未授权或与当前模型不兼容')
         negotiations = namespace_for(state)
         agreement = negotiations.require(body, generation)
+        if agreement and agreement.offer.ai_tools and (
+                body.dispatch != 'explicit' or 'tools' not in body.model_fields_set or body.tools
+                or body.context or len(body.messages) != 1 or body.messages[0].role != 'user'
+                or host_tools.reason('app.actions.invoke', snapshot)):
+            raise HTTPException(403, {'code': 'ai_catalog_scope'})
         if agreement and agreement.offer.setting_once is not None and (
                 body.dispatch != 'explicit' or 'tools' not in body.model_fields_set or body.tools
                 or body.context or len(body.messages) != 1 or body.messages[0].role != 'user'
@@ -611,7 +619,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         identity = [generation, namespace, body.space_id, body.session_id, body.route_id]
         if agreement:
             identity.extend([agreement.offer.client_id, agreement.offer.instance_id])
-            if agreement.offer.setting_once is not None:
+            if agreement.offer.setting_once is not None or agreement.offer.ai_tools is not None:
                 # Keep cached session state out of temporary, single-message writes.
                 identity.append(agreement.binding.agreement_id)
         session = 'md_' + digest(identity)

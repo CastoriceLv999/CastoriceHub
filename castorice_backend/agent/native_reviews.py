@@ -19,6 +19,7 @@ from .md_protocol import digest
 
 # Longer reviews, code and data export use the full, existing settings surface.
 LABELS = {
+    'shared_model_config': '更改全局 Agent 模型与 API',
     'launch_app': '启动应用', 'search_apps': '查找应用', 'close_app': '退出应用',
     'open_folder': '打开文件夹', 'open_url': '打开网址',
     'mcp_browser': '使用专用浏览器', 'mcp_displays': '读取显示器信息',
