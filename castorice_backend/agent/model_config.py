@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field, SecretStr
 
 from .md_protocol import StrictBody, read_body
+from .pricing import MODEL_PRICES
 
 
 class Change(StrictBody):
@@ -19,10 +20,12 @@ class Change(StrictBody):
     mode: Literal['local', 'offline', 'hybrid', 'cloud', 'modelbest']
     provider: Literal['modelbest', 'dashscope'] | None = None
     local_model: str = Field(default='', max_length=160)
+    cloud_model: str = Field(default='', max_length=120)
     modelbest_model: str = Field(default='', max_length=120)
     api_key: SecretStr | None = None
     allow_points: bool = False
     verify_tools: bool = False
+    theme: Literal["dark","light"] = "dark"
     owner_window: int = Field(ge=0, le=2**53-1)
 
 
@@ -43,14 +46,14 @@ def snapshot(config):
                     strategy=c['hybrid_strategy'],
                     local_model=v['modules']['agent']['model'],
                     modelbest_model=c['modelbest_model'], cloud_model=c['cloud_model'],
-                    vision=list(modelbest.VISION), text=list(modelbest.TEXT),
+                    vision=list(modelbest.VISION), text=list(modelbest.TEXT), dashscope_models=list(MODEL_PRICES),
                     modelbest_ready=bool(mb['api_key']), dashscope_ready=bool(ds['api_key']),
                     tools_verified=config.function_verified(mb), allow_points=c['modelbest_allow_points'])
 
 
 def prepare(config, body):
     from providers import modelbest
-    from configuration import protect, AGENT_CLOUD_MODEL
+    from configuration import protect
     if config.value['revision'] != body.revision:
         reject(409,'config_changed')
     v = copy.deepcopy(config.value)
@@ -72,6 +75,8 @@ def prepare(config, body):
         reject(422,'invalid_key')
     if cloud!='modelbest' and (body.modelbest_model or body.allow_points or body.verify_tools):
         reject(422,'invalid_mode')
+    if body.cloud_model and (cloud!='dashscope' or body.cloud_model not in MODEL_PRICES):
+        reject(422,'invalid_model')
     model = local['model']
     if cloud:
         if cloud=='modelbest':
@@ -82,7 +87,9 @@ def prepare(config, body):
             target='modelbest_cn'
             address=modelbest.BASE
         else:
-            model=AGENT_CLOUD_MODEL
+            model=body.cloud_model or c['cloud_model']
+            if model not in MODEL_PRICES:
+                reject(422,'invalid_model')
             c['cloud_model']=model
             target=c['cloud_connection']
             address='https://dashscope.aliyuncs.com/compatible-mode/v1'
@@ -142,7 +149,7 @@ def mount_config(router, service, paired, pairings):
             reject(403,'native_review_required')
         with config.lock:
             candidate,summary=prepare(config,body)
-        event=SimpleNamespace(tool='shared_model_config', arguments_summary=summary,targets=(),choices=('once','deny'))
+        event=SimpleNamespace(tool='shared_model_config',theme=body.theme, arguments_summary=summary,targets=(),choices=('once','deny'))
         try:
             answer=await asyncio.wait_for(popup.ask(event),60)
         except TimeoutError:

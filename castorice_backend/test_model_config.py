@@ -59,5 +59,39 @@ class SharedSettings(unittest.TestCase):
             self.assertEqual(c,read(first))
             self.assertEqual(c['mode'],'offline')
             self.assertEqual(config.connection('modelbest_cn')['api_key'],data['api_key'])
+            selected=next(x for x in c["dashscope_models"] if x!=c["cloud_model"])
+            request=dict(mode="cloud",cloud_model=selected,revision=c["revision"],owner_window=123,api_key="test-dashscope")
+            self.assertEqual(post(dict(request,cloud_model="random-invalid")).status_code,422)
+            rev=post(request).raise_for_status().json()["revision"]
+            self.assertEqual(read(other)["cloud_model"],selected)
+            from agent.planning import cloud_inference
+            self.assertTrue(cloud_inference(config.runtime("agent")))
+            self.assertEqual(config.runtime("agent")["model"],selected)
+            self.assertEqual(Configuration(self.path.parent).runtime("agent")["model"],selected)
+            post(dict(mode="hybrid",provider="dashscope",revision=rev,owner_window=123),other).raise_for_status()
+            self.assertEqual(config.runtime("agent")["adaptive_cloud"]["model"],selected)
+            self.assertEqual(read(first)["cloud_model"],selected)
             self.revoke(second).raise_for_status()
             self.assertEqual(self.client.get(url,headers=other).status_code,401)
+
+
+@unittest.skipUnless(__import__("os").name=="nt","Windows fonts")
+class ConfigGlassTest(unittest.TestCase):
+    def test_card(self):
+        import threading
+        from agent.chat_window import ConfigSurface
+        from agent.chat_paint import paint
+        from agent.native_reviews import Card
+        for theme in ("dark","light"):
+            card=Card("更改全局 Agent 模型与 API","所有已授权应用后续的 Agent 请求将使用此配置。\n智能调度 · 面壁智能 · MiniCPM-V-4.7-35B-A3B\n对话和上下文可能发往云端并产生费用。","请求方  castorice-md  ·  配对 12345678",(),False,theme)
+            surface=ConfigSurface(None,card,threading.Event())
+            for scale in (1,1.5,2):
+                width=round(430*scale)
+                surface.view.fit(width,scale)
+                image,hits=paint(surface.view,width,scale,theme)
+                self.assertEqual(set(hits),{"close","approve","deny"})
+                self.assertLess(image.getpixel((0,0))[3],30)
+                self.assertLess(image.getpixel((width//2,round(10*scale)))[3],255)
+                self.assertTrue(all(0<=x<r<=width and 0<=y<b<=image.height for x,y,r,b in hits.values()))
+                if scale==1.5 and __import__("os").getenv("HUB_GLASS_SHOTS"):
+                    image.save(Path(__import__("os").environ["HUB_GLASS_SHOTS"])/("config-"+theme+".png"))

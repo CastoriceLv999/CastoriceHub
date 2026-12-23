@@ -56,7 +56,8 @@ type Review struct {
 	Tool      string
 }
 type Service struct {
-	ConfigurationVersion         int `json:"configuration_version"`
+	ConfigGlass                  bool `json:"config_glass"`
+	ConfigurationVersion         int  `json:"configuration_version"`
 	Version                      int
 	HubID                        string `json:"hub_id"`
 	ClientID                     string `json:"client_id"`

@@ -125,7 +125,7 @@ class Service:
                        for key, job in active.items() if job.generation == state['generation']
                        for event in job.reviews.values()]
             return JSONResponse(dict(version=1, hub_id=pairings.hub_id, client_id=state['client_id'],
-                                     configuration_version=1 if getattr(self,'configuration',None) else 0,
+                                     config_glass=True, configuration_version=1 if getattr(self,'configuration',None) else 0,
                                      managed=self.managed, configured=available, provider=route['provider'],
                                      model=route['model'], mode='hybrid' if route.get('hybrid') else route.get('mode'),
                                      offline=bool(route.get('offline')), reviews=reviews,

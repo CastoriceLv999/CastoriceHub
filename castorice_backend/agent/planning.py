@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from providers import modelbest
 
+from .pricing import MODEL_PRICES
 from .team import LIMIT, Roster
 from .text import text
 
@@ -67,7 +68,7 @@ def cloud_inference(route: Mapping[str, Any]) -> bool:
     if route.get('provider') == 'modelbest':
         return route.get('mode') == 'cloud' and not route.get('offline') and modelbest.valid(route)
     return (route.get('mode') == 'cloud' and not route.get('offline') and route.get('provider') == 'dashscope'
-            and route.get('model') == 'qwen4-35b-a3b'
+            and isinstance(route.get('model'), str) and route['model'] in MODEL_PRICES
             and (route.get('base_url') or '').rstrip('/') == 'https://dashscope.aliyuncs.com/compatible-mode/v1')
 
 

@@ -29,7 +29,8 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     slot = view.slot
     # Keep the protocol's original seat. Fully transparent pixels outside
     # the compact surface don't take part in Win32 hit testing.
-    width = min(300, pixel_width / scale - 32)
+    config = getattr(slot, 'config_card', None)
+    width = pixel_width / scale if config else min(300, pixel_width / scale - 32)
     height = view.height
     dark = theme == 'dark'
     # MD already blurs the wallpaper. Composite over that material instead
@@ -42,6 +43,8 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     top, bottom = (
         ((22, 36, 57, 135), (13, 26, 46, 159)) if dark else ((238, 246, 255, 158), (218, 233, 249, 144))
     )
+    if config:
+        top,bottom = ((32,43,68,218),(18,27,49,229)) if dark else ((240,246,255,226),(211,226,248,218))
     factor = max(1, round(3 / scale))
     s = factor * scale
 
@@ -98,6 +101,23 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
         if fill or edge:
             box(x, y, w, h, 9, fill, edge)
         text(x + w / 2, y + h / 2, label, sz, fg if hover == key else muted, False, True)
+
+    if config:
+        text(20, 25, config.title, 16, fg, True, limit=width-64)
+        hit('close', width-44, 6, 36, 36)
+        text(width-26, 23, '×', 20, accent if hover=='close' else muted, False, True)
+        line([(20,47),(width-20,47)],rule,1)
+        y=65
+        for index, label in enumerate(view.lines):
+            text(20,y,label,13,accent if index==1 else fg,index==1)
+            y+=21
+        text(20,height-70,config.footer,11,muted,limit=width-40)
+        btn('deny',width-224,height-49,84,33,'拒绝',None,rule)
+        btn('approve',width-128,height-49,110,33,'确认更改',
+            (86,107,182,218) if dark else (168,198,246,209),rule)
+        if factor>1:
+            image=image.resize((pixel_width,round(height*scale)),Image.Resampling.LANCZOS)
+        return image,hits
 
     multi = len(slot.targets) > 1
     selected = slot.targets[view.index or 0]

@@ -10,6 +10,7 @@ import (
 )
 
 type ModelConfig struct {
+	DashScopeModels          []string `json:"dashscope_models"`
 	Version                  int
 	Revision                 int64
 	Mode, Provider, Strategy string
@@ -26,6 +27,8 @@ type ModelConfig struct {
 // ModelChange is a compare-and-set command. Empty APIKey preserves the stored key.
 // Never serialize it to application storage or include it in an agent prompt.
 type ModelChange struct {
+	CloudModel     string `json:"cloud_model,omitempty"`
+	Theme          string `json:"theme,omitempty"`
 	Revision       int64  `json:"revision"`
 	Mode           string `json:"mode"`
 	Provider       string `json:"provider,omitempty"`

@@ -33,6 +33,7 @@ class Card:
     footer: str
     targets: tuple[str, ...]
     remember: bool
+    theme: str = ""
 
 
 def stamp(target):
@@ -200,7 +201,7 @@ class Review:
         if self.provisional:
             summary = '此应用尚无本轮启动权限。允许后只启动下方确认的目标。\n\n' + summary
         card = Card(LABELS[event.tool], summary, f'请求方  {self.client}    ·    配对 {self.short_id}',
-                    targets, remember)
+                    targets, remember, getattr(event,"theme","") if event.tool=="shared_model_config" else "")
         async with self.manager.lock:
             if not self.live():
                 return ('deny',None)

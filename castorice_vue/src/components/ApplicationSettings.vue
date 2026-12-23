@@ -81,6 +81,7 @@
                     <label>百炼连接<select v-model="draft.coordination.cloud_connection">
                       <option v-for="c in draft.connections.filter(x => x.provider === 'dashscope')" :key="c.id" :value="c.id">{{ c.name }}</option>
                     </select></label>
+                    <label>百炼 Agent 模型<select v-model="draft.coordination.cloud_model"><option v-for="id in draft.dashscope_models" :key="id" :value="id">{{id}}</option></select></label>
                     <p v-if="draft.coordination.mode === 'cloud'">由 {{ draft.coordination.cloud_model }} 推理，按用量计费。提问、历史和随附内容会发送到百炼。本机工具结果另行确认，拒绝外发不会撤销操作。此模式不需要运行 Ollama。</p>
                     <p v-else-if="adaptive">本机无法胜任时可使用 {{ draft.coordination.cloud_model }}，确认后按量计费。拒绝后停止本轮。</p>
                     <p v-else>本地分工后可由 {{ draft.coordination.cloud_model }} 复核。只在确认后发送预览内容，按用量计费。拒绝后继续本地汇总。</p>

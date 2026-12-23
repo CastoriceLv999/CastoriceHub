@@ -596,3 +596,64 @@ class Surface:
                 destroy(self.hwnd)
             unregister(cls.name, cls.module)
             dpi(previous)
+
+
+class ConfigControls(Controls):
+    def __init__(self,slot):
+        super().__init__(slot)
+        self.lines=[]
+        self.size=None
+
+    @property
+    def height(self):
+        return 146+21*len(self.lines)
+
+    def fit(self,width,scale):
+        from .chat_paint import font
+        if (width,scale)==self.size:
+            return
+        self.size=(width,scale)
+        face=font(round(13*scale*3),True)
+        self.lines=[]
+        for para in self.slot.config_card.summary.splitlines():
+            line=''
+            for ch in para:
+                if line and face.getlength(line+ch)>(width-48*scale)*3:
+                    self.lines.append(line)
+                    line=''
+                line+=ch
+            self.lines.append(line)
+
+
+class ConfigSurface(Surface):
+    """Keep layout and decisions inside Hub, tied to the verified owner."""
+    def __init__(self,window,card,stopped):
+        from .chat_review import Slot
+        slot=Slot('shared-model',window,(),card.footer,False)
+        slot.config_card=card
+        slot.stop=stopped
+        super().__init__(slot)
+        self.view=ConfigControls(slot)
+        self.dpi_for_window=api(user,'GetDpiForWindow',W.UINT,W.HWND)
+
+    def tick(self):
+        from .chat_review import Layout,Rect
+        client=self.client()
+        if not client:
+            self.hide()
+            return
+        _,_,cw,ch=client
+        scale=min(4,max(.75,(self.dpi_for_window(self.owner.hwnd) or 96)/96))
+        width=min(cw-round(24*scale),round(430*scale))
+        if width<round(296*scale):
+            self.deny()
+            return
+        self.view.fit(width,scale)
+        height=round(self.view.height*scale)
+        if height>ch:
+            self.deny()
+            return
+        self.slot.update(Layout(step_id=self.slot.step,seq=self.slot.seq+1,visible=True,
+            slot=Rect(x=(cw-width)//2,y=(ch-height)//2,width=width,height=height),
+            viewport=Rect(x=0,y=0,width=cw,height=ch),scale=scale,theme=self.slot.config_card.theme))
+        super().tick()

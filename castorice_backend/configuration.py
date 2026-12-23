@@ -3,6 +3,7 @@ import base64
 import time
 import hashlib
 from providers import modelbest
+from agent.pricing import MODEL_PRICES
 import copy
 import ctypes
 import json
@@ -212,6 +213,7 @@ class Configuration:
             if connection['provider'] == 'modelbest':
                 connection.pop('modelbest_env_version', None)
                 connection['key_source'] = 'saved' if saved else 'MODEL_BEST' if connection['has_key'] else 'none'
+        result['dashscope_models'] = list(MODEL_PRICES)
         result['credential_storage'] = 'Windows 用户加密' if os.name == 'nt' else '本地文件（仅当前用户权限）'
         result['default_models'] = dict(self.default_models)
         return result
@@ -250,10 +252,10 @@ class Configuration:
                 result['routing'] = dict(self.value['routing'])
                 if policy['mode'] == 'cloud' and not result['offline']:
                     cloud = self.connection(policy['cloud_connection'])
-                    if (cloud['provider'] != 'dashscope' or policy['cloud_model'] != AGENT_CLOUD_MODEL
+                    if (cloud['provider'] != 'dashscope' or not isinstance(policy['cloud_model'], str) or policy['cloud_model'] not in MODEL_PRICES
                             or cloud['base_url'].rstrip('/') != 'https://dashscope.aliyuncs.com/compatible-mode/v1'):
                         raise HTTPException(400, '纯云端模式需要百炼官方连接')
-                    return {**cloud, 'connection': policy['cloud_connection'], 'model': AGENT_CLOUD_MODEL,
+                    return {**cloud, 'connection': policy['cloud_connection'], 'model': policy['cloud_model'],
                             'mode': 'cloud', 'offline': False, 'routing': dict(self.value['routing'])}
                 result['mode'] = 'hybrid' if policy['mode'] == 'hybrid' and not result['offline'] else 'local'
                 if result['mode'] == 'hybrid':
@@ -333,7 +335,7 @@ class Configuration:
                         and ('modelbest_cn' not in seen or (
                         policy['modelbest_model'] in modelbest.TEXT and not policy['modelbest_allow_points'])))
                     or type(policy.get('offline')) is not bool
-                    or policy.get('cloud_model') != AGENT_CLOUD_MODEL
+                    or not isinstance(policy.get('cloud_model'), str) or policy['cloud_model'] not in MODEL_PRICES
                     or not any(c['id'] == policy.get('cloud_connection') and c['provider'] == 'dashscope'
                                for c in connections)):
                 raise HTTPException(400, '请选择有效的运行模式和百炼复核连接')

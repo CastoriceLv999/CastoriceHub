@@ -109,6 +109,10 @@ def dialog(window, card, stopped):
     if not window.current() or not enabled(window.hwnd) or stopped.is_set():
         return ('deny', None)
 
+    if getattr(card, "theme", "") in ("dark", "light"):
+        from .chat_window import ConfigSurface
+        return ConfigSurface(window, card, stopped).run()
+
     # commctrl.h wraps both structures in pshpack1, including on x64.
     notify = C.WINFUNCTYPE(C.c_long, W.HWND, W.UINT, W.WPARAM, W.LPARAM, W.LPARAM)
 
