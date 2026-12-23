@@ -25,6 +25,9 @@ class Change(StrictBody):
     api_key: SecretStr | None = None
     allow_points: bool = False
     verify_tools: bool = False
+    add_model: bool = False
+    remove_model: str = Field(default='', max_length=120)
+    remove_provider: Literal['modelbest','dashscope'] | None = None
     theme: Literal["dark","light"] = "dark"
     owner_window: int = Field(ge=0, le=2**53-1)
 
@@ -46,7 +49,8 @@ def snapshot(config):
                     strategy=c['hybrid_strategy'],
                     local_model=v['modules']['agent']['model'],
                     modelbest_model=c['modelbest_model'], cloud_model=c['cloud_model'],
-                    vision=list(modelbest.VISION), text=list(modelbest.TEXT), dashscope_models=list(MODEL_PRICES),
+                    catalog_edit=True, vision=[x for x in config.models('modelbest') if x in modelbest.VISION],
+                    text=[x for x in config.models('modelbest') if x not in modelbest.VISION], dashscope_models=config.models('dashscope'),
                     modelbest_ready=bool(mb['api_key']), dashscope_ready=bool(ds['api_key']),
                     tools_verified=config.function_verified(mb), allow_points=c['modelbest_allow_points'])
 
@@ -58,6 +62,18 @@ def prepare(config, body):
         reject(409,'config_changed')
     v = copy.deepcopy(config.value)
     c = v['coordination']
+    if body.remove_provider or body.remove_model:
+        pr=body.remove_provider
+        name=body.remove_model
+        if not pr or name not in config.models(pr) or body.model_fields_set - {'revision','mode','owner_window','theme','remove_provider','remove_model'}:
+            reject(422,'invalid_removal')
+        current=c['modelbest_model' if pr=='modelbest' else 'cloud_model']
+        if current==name:
+            reject(422,'model_in_use')
+        v.setdefault('model_catalog',{})[pr]=[x for x in config.models(pr) if x!=name]
+        v['revision']+=1
+        label='面壁' if pr=='modelbest' else '百炼'
+        return v,f'从全部已授权应用的共享列表移除 {label} · {name}。不删除云端模型或密钥。'
     local = v['modules']['agent']
     if body.local_model:
         if not re.fullmatch(r'[\w./:+-]{1,160}',body.local_model):
@@ -75,20 +91,27 @@ def prepare(config, body):
         reject(422,'invalid_key')
     if cloud!='modelbest' and (body.modelbest_model or body.allow_points or body.verify_tools):
         reject(422,'invalid_mode')
-    if body.cloud_model and (cloud!='dashscope' or body.cloud_model not in MODEL_PRICES):
+    if body.add_model:
+        name=body.modelbest_model if cloud=='modelbest' else body.cloud_model
+        if (not cloud or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:+/-]{0,119}',name)
+                or '..' in name or '//' in name or name.lower().startswith(('sk-', 'bearer-'))
+                or name in config.models(cloud) or len(config.models(cloud))>=64):
+            reject(422,'invalid_new_model')
+        v.setdefault('model_catalog',{})[cloud]=[name,*config.models(cloud)]
+    if body.cloud_model and cloud!='dashscope':
         reject(422,'invalid_model')
     model = local['model']
     if cloud:
         if cloud=='modelbest':
             model=body.modelbest_model or c['modelbest_model']
-            if model not in modelbest.MODELS or model in modelbest.TEXT and not body.allow_points:
+            if (not body.add_model and model not in config.models('modelbest')) or model not in modelbest.VISION and not body.allow_points:
                 reject(422,'confirm_model_cost')
-            c.update(modelbest_model=model,modelbest_allow_points=model in modelbest.TEXT)
+            c.update(modelbest_model=model,modelbest_allow_points=model not in modelbest.VISION)
             target='modelbest_cn'
             address=modelbest.BASE
         else:
             model=body.cloud_model or c['cloud_model']
-            if model not in MODEL_PRICES:
+            if not body.add_model and model not in config.models('dashscope'):
                 reject(422,'invalid_model')
             c['cloud_model']=model
             target=c['cloud_connection']
@@ -111,7 +134,9 @@ def prepare(config, body):
             summary+='\n本机模型 · '+local['model']
     if key:
         summary+='\n将更新该服务的共享 API Key。'
-    if body.verify_tools:
+    if body.add_model:
+        summary+='\n将发送一次工具验证请求，可能产生费用。通过后加入共享列表并切换。'
+    elif body.verify_tools:
         summary+='\n向面壁发送工具验证请求，可能消耗积分。'
     return v,summary
 
@@ -157,16 +182,18 @@ def mount_config(router, service, paired, pairings):
         if not answer or answer[0]!='once' or not live() or await request.is_disconnected():
             reject(403,'config_denied')
         verified=None
-        if body.verify_tools:
+        if body.verify_tools or body.add_model:
             from providers import modelbest
             with config.lock:
                 if config.value['revision']!=body.revision:
                     reject(409,'config_changed')
-                route=config.connection('modelbest_cn')
+                ds=body.mode=='cloud' or body.provider=='dashscope'
+                policy=candidate['coordination']
+                route=config.connection(policy['cloud_connection'] if ds else 'modelbest_cn')
                 if body.api_key:
                     route['api_key']=body.api_key.get_secret_value()
-                route.update(model=candidate['coordination']['modelbest_model'],allow_points=body.allow_points)
-                stamp=config.mb_signature(route)
+                route.update(model=policy['cloud_model' if ds else 'modelbest_model'],allow_points=body.allow_points, catalog_verified=True)
+                stamp=None if ds else config.mb_signature(route)
             try:
                 verified=await asyncio.wait_for(modelbest.probe(route),30)
             except (TimeoutError,ValueError,httpx.HTTPError):

@@ -26,3 +26,11 @@ return showSaved(saved)
 使用 SDK 自带回环身份核验和配对认证。GET /api/v1/host/configuration 只返回版本、修订号、模式、模型选项、凭据是否存在和验证状态。POST 同路径提交 revision、owner_window、mode。允许 local、offline、hybrid、cloud（百炼）、modelbest（面壁）。hybrid 额外提供 provider 为 dashscope 或 modelbest。可选 local_model、modelbest_model、api_key、allow_points、verify_tools。面壁文本模型需要明显的积分确认。勾选验证时会向面壁发送合成的工具请求，未通过时不保存。未验证的密钥不代表可用。
 
 成功返回新快照。403 未授权或未获原生确认，408 确认超时，409 配置已更新，422 参数或模型不合法，502 工具验证失败。写入无回执先重新读取。不要记录请求体、API Key 或配对密钥。仅支持固定服务端点，配置文件由 Hub 按 Windows 用户保护。
+
+## preview.11 · Shared model catalog
+
+When GET /api/v1/host/configuration returns catalog_edit=true, use the returned vision, text and dashscope_models lists. Keep the revision and re-read after conflicts. The provider addresses remain fixed. A new ID is not a URL or a key.
+
+To add and activate a model, submit a normal approved configuration change with add_model=true and the new cloud_model (DashScope) or modelbest_model (ModelBest). New ModelBest IDs require explicit allow_points=true. Hub sends a synthetic tool-call probe after approval. A failed probe leaves the key, catalog, routing and revision unchanged. Custom ModelBest IDs have no assumed vision support or free tier.
+
+To remove a listed ID, send only revision, current mode, owner_window, optional theme, remove_provider (modelbest or dashscope), and remove_model. The configured model of each provider is protected, even in local mode. Removal changes the shared catalog only. Clients must not automatically retry writes or expose stored keys.

@@ -68,7 +68,7 @@ def cloud_inference(route: Mapping[str, Any]) -> bool:
     if route.get('provider') == 'modelbest':
         return route.get('mode') == 'cloud' and not route.get('offline') and modelbest.valid(route)
     return (route.get('mode') == 'cloud' and not route.get('offline') and route.get('provider') == 'dashscope'
-            and isinstance(route.get('model'), str) and route['model'] in MODEL_PRICES
+            and isinstance(route.get('model'), str) and (route['model'] in MODEL_PRICES or route.get('catalog_verified') is True)
             and (route.get('base_url') or '').rstrip('/') == 'https://dashscope.aliyuncs.com/compatible-mode/v1')
 
 

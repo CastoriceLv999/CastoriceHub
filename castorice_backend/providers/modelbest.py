@@ -29,7 +29,7 @@ def user_key():
 
 def valid(route):
     return (route.get('provider') == 'modelbest' and route.get('base_url') == BASE
-            and route.get('model') in MODELS
+            and (route.get('model') in MODELS or route.get('catalog_verified') is True)
             and (route['model'] in VISION or route.get('allow_points') is True))
 
 
@@ -41,14 +41,17 @@ def detail(status):
 
 async def probe(route, *, transport=None):
     """One synthetic call. No tool is executed and no user text, history or files are used."""
-    if not valid(route) or not route.get('api_key'):
+    ds = route.get('provider')=='dashscope' and route.get('base_url','').rstrip('/')=='https://dashscope.aliyuncs.com/compatible-mode/v1'
+    if not (ds or valid(route)) or not route.get('api_key'):
         raise ValueError('请先选择可用的面壁模型并保存独立密钥')
     body = dict(model=route['model'], max_tokens=256, stream=False,
                 messages=[dict(role='user', content='Call check_sample exactly once with value 37. Do not answer in text.')],
                 tools=[dict(type='function', function=dict(name='check_sample', description='Protocol test only',
                            parameters=dict(type='object', properties={'value': {'type': 'integer'}}, required=['value'])))])
+    if ds:
+        body["enable_thinking"]=False
     async with httpx.AsyncClient(timeout=45, trust_env=False, follow_redirects=False, transport=transport) as client:
-        response = await client.post(BASE + '/chat/completions', json=body,
+        response = await client.post(route['base_url'].rstrip('/') + '/chat/completions', json=body,
                                      headers={'Authorization': 'Bearer ' + route['api_key']})
         if response.status_code != 200:
             raise ValueError(detail(response.status_code))

@@ -71,6 +71,25 @@ class SharedSettings(unittest.TestCase):
             post(dict(mode="hybrid",provider="dashscope",revision=rev,owner_window=123),other).raise_for_status()
             self.assertEqual(config.runtime("agent")["adaptive_cloud"]["model"],selected)
             self.assertEqual(read(first)["cloud_model"],selected)
+            for pr,mode,key,collection in [('dashscope','cloud','cloud_model','dashscope_models'),('modelbest','modelbest','modelbest_model','text')]:
+                v=read(first)
+                args=dict(mode=mode,revision=v['revision'],owner_window=123,add_model=True,allow_points=pr=='modelbest')
+                args[key]='Test-New-'+pr
+                with patch.object(modelbest,'probe',return_value=False):
+                    self.assertEqual(post(args).status_code,502)
+                self.assertEqual(v,read(other))
+                with patch.object(modelbest,'probe',return_value=True):
+                    changed=post(args).raise_for_status().json()
+                self.assertEqual(changed,read(other))
+                self.assertIn(args[key],changed[collection])
+                self.assertTrue(cloud_inference(Configuration(self.path.parent).runtime("agent")))
+                if pr=='modelbest': self.assertTrue(changed['tools_verified'])
+                remove=dict(mode=mode,owner_window=123,revision=changed['revision'],remove_provider=pr,remove_model=args[key])
+                self.assertEqual(post(remove).status_code,422)
+                remove['remove_model']=v[collection][-1]
+                updated=post(remove).raise_for_status().json()
+                self.assertNotIn(remove['remove_model'],updated[collection])
+                self.assertNotIn(remove['remove_model'],Configuration(self.path.parent).models(pr))
             self.revoke(second).raise_for_status()
             self.assertEqual(self.client.get(url,headers=other).status_code,401)
 

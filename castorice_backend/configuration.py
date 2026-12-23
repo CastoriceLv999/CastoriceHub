@@ -148,6 +148,12 @@ class Configuration:
                         self.value['connections'].append(dict(id=local_id, name='Ollama', provider='ollama',
                                                               base_url='http://127.0.0.1:11434', secret=''))
                     self.value['modules']['agent'] = {'connection': local_id, 'model': AGENT_LOCAL_MODEL}
+                cache=loaded.get('model_catalog',{})
+                if isinstance(cache,dict):
+                    for pr in ('dashscope','modelbest'):
+                        names=cache.get(pr)
+                        if isinstance(names,list) and 0<len(names)<=64 and all(isinstance(n,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:+/-]{0,119}',n) for n in names):
+                            self.value.setdefault('model_catalog',{})[pr]=list(dict.fromkeys(names))
                 policy = loaded.get('coordination', {})
                 if policy.get('mode') == 'hybrid' and 'hybrid_strategy' not in policy:
                     self.value['coordination']['hybrid_strategy'] = 'review'
@@ -196,7 +202,7 @@ class Configuration:
     def mb_signature(self, route=None):
         policy = self.value['coordination']
         key = (route or self.connection('modelbest_cn'))['api_key']
-        return (policy['modelbest_model'], hashlib.sha256(key.encode()).digest())
+        return ((route or {}).get('model',policy['modelbest_model']), hashlib.sha256(key.encode()).digest())
 
     def function_verified(self, route=None):
         return bool(self._mb_verified and time.monotonic() < self._mb_verified[1]
@@ -205,7 +211,7 @@ class Configuration:
     def public(self):
         with self.lock:
             result = copy.deepcopy(self.value)
-            result['modelbest'] = dict(vision=modelbest.VISION, text=modelbest.TEXT, tools_verified=self.function_verified())
+            result['modelbest'] = dict(vision=[n for n in self.models('modelbest') if n in modelbest.VISION], text=[n for n in self.models('modelbest') if n not in modelbest.VISION], tools_verified=self.function_verified())
         for connection in result['connections']:
             connection.setdefault('use_environment_key', connection['id'] == 'bailian')
             saved = bool(connection.pop('secret', ''))
@@ -213,10 +219,15 @@ class Configuration:
             if connection['provider'] == 'modelbest':
                 connection.pop('modelbest_env_version', None)
                 connection['key_source'] = 'saved' if saved else 'MODEL_BEST' if connection['has_key'] else 'none'
-        result['dashscope_models'] = list(MODEL_PRICES)
+        result['dashscope_models'] = self.models('dashscope')
         result['credential_storage'] = 'Windows 用户加密' if os.name == 'nt' else '本地文件（仅当前用户权限）'
         result['default_models'] = dict(self.default_models)
         return result
+
+    def models(self, provider):
+        with self.lock:
+            defaults=modelbest.MODELS if provider=='modelbest' else MODEL_PRICES
+            return list(self.value.get('model_catalog',{}).get(provider,defaults))
 
     def connection(self, identity):
         with self.lock:
@@ -234,6 +245,7 @@ class Configuration:
     def _modelbest_route(self, policy):
         mb = dict(self.connection('modelbest_cn'), connection='modelbest_cn', mode='cloud', offline=False,
                   model=policy['modelbest_model'], routing={'enabled': False, 'mcp': False})
+        mb['catalog_verified']=mb['model'] in self.models('modelbest')
         mb['tools_verified'] = self.function_verified(mb)
         if not modelbest.valid(mb):
             raise HTTPException(400, '请核对面壁模型和计费选项')
@@ -252,17 +264,17 @@ class Configuration:
                 result['routing'] = dict(self.value['routing'])
                 if policy['mode'] == 'cloud' and not result['offline']:
                     cloud = self.connection(policy['cloud_connection'])
-                    if (cloud['provider'] != 'dashscope' or not isinstance(policy['cloud_model'], str) or policy['cloud_model'] not in MODEL_PRICES
+                    if (cloud['provider'] != 'dashscope' or not isinstance(policy['cloud_model'], str) or policy['cloud_model'] not in self.models('dashscope')
                             or cloud['base_url'].rstrip('/') != 'https://dashscope.aliyuncs.com/compatible-mode/v1'):
                         raise HTTPException(400, '纯云端模式需要百炼官方连接')
-                    return {**cloud, 'connection': policy['cloud_connection'], 'model': policy['cloud_model'],
+                    return {**cloud, 'catalog_verified': True, 'connection': policy['cloud_connection'], 'model': policy['cloud_model'],
                             'mode': 'cloud', 'offline': False, 'routing': dict(self.value['routing'])}
                 result['mode'] = 'hybrid' if policy['mode'] == 'hybrid' and not result['offline'] else 'local'
                 if result['mode'] == 'hybrid':
                     cloud = self.connection(policy['cloud_connection'])
                     if cloud['provider'] != 'dashscope':
                         raise HTTPException(400, '协作复核需要百炼连接')
-                    result['review'] = {**cloud, 'model': policy['cloud_model']}
+                    result['review'] = {**cloud, 'catalog_verified': policy['cloud_model'] in self.models('dashscope'), 'model': policy['cloud_model']}
                     if policy['hybrid_strategy'] == 'adaptive':
                         if policy['hybrid_provider'] == 'modelbest':
                             result['adaptive_cloud'] = self._modelbest_route(policy)
@@ -326,16 +338,16 @@ class Configuration:
                 policy = {**{k:self.value['coordination'][k] for k in (
                     'offline', 'modelbest_model', 'modelbest_allow_points', 'hybrid_strategy', 'hybrid_provider')}, **policy}
             if (not isinstance(policy, dict) or policy.get('mode') not in ('local', 'hybrid', 'cloud', 'modelbest')
-                    or policy.get('modelbest_model') not in modelbest.MODELS
+                    or policy.get('modelbest_model') not in self.models('modelbest')
                     or type(policy.get('modelbest_allow_points')) is not bool
                     or policy.get('hybrid_strategy') not in ('review', 'adaptive')
                     or policy.get('hybrid_provider') not in ('modelbest', 'dashscope')
                     or ((policy.get('mode') == 'modelbest' or (policy.get('mode') == 'hybrid'
                          and policy['hybrid_strategy'] == 'adaptive' and policy['hybrid_provider'] == 'modelbest'))
                         and ('modelbest_cn' not in seen or (
-                        policy['modelbest_model'] in modelbest.TEXT and not policy['modelbest_allow_points'])))
+                        policy['modelbest_model'] not in modelbest.VISION and not policy['modelbest_allow_points'])))
                     or type(policy.get('offline')) is not bool
-                    or not isinstance(policy.get('cloud_model'), str) or policy['cloud_model'] not in MODEL_PRICES
+                    or not isinstance(policy.get('cloud_model'), str) or policy['cloud_model'] not in self.models('dashscope')
                     or not any(c['id'] == policy.get('cloud_connection') and c['provider'] == 'dashscope'
                                for c in connections)):
                 raise HTTPException(400, '请选择有效的运行模式和百炼复核连接')
@@ -396,7 +408,7 @@ class Configuration:
             candidate = {'revision': self.value['revision'] + 1, 'connections': connections, 'modules': {k: {'connection': modules[k]['connection'], 'model': modules[k]['model'].strip()} for k in MODULES}, 'appearance': appearance,
                          'budget': {key: float(value) for key, value in budget.items()}, 'folders': folders, 'coordination': policy,
                          'disabled_skills': sorted(set(disabled)), 'mcp': dict(switches), 'mcp_custom': custom,
-                         'routing': dict(routing),
+                         'routing': dict(routing), 'model_catalog': copy.deepcopy(self.value.get('model_catalog',{})),
                          'desktop_grants': [entry for key, entry in current.items() if key in retained]}
             self._write(candidate)
         return self.public()
