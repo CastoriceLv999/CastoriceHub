@@ -32,7 +32,7 @@ SETUP_GRANT = 'allow_mcp_setup'
 
 
 def hub_review(name: str) -> bool:
-    return name in APP_ACTIONS or name in ('cloud_export', 'cloud_inference') or name.startswith(('mcp_', 'ext_'))
+    return name in APP_ACTIONS or name in ('app_permission','cloud_export', 'cloud_inference') or name.startswith(('mcp_', 'ext_'))
 
 TEAM_TOOLS = frozenset({'run_python', 'list_folder', 'read_file'})
 CLOUD_ONLY = frozenset({'run_code', 'search_images', 'find_similar_image'})

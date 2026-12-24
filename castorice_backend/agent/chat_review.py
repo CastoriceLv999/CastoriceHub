@@ -69,6 +69,7 @@ class Slot:
         self.step = step
         self.window = window
         self.session_key = None
+        self.tool_grant = ''
         self.history_rounds = 0
         self.history_budget = 0
         self.cloud = cloud

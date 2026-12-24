@@ -159,7 +159,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
         model,sep,host = cloud[1].partition(' · ')
         text(14,60,(host+'  ·  '+model if sep else model).replace('\n',' '),12,accent,True,limit=width-28)
     if action:
-        subtitle = action[1]
+        subtitle = ('仅此配对 · '+slot.tool_grant if slot.tool_grant else '仅本次操作') if action[1]=='app_permission' else action[1]
         text(14,60,' '.join(action[2][:250].split()),12,accent,True,limit=width-28)
     if not resolved and not action:
         subtitle = f'找到 {len(slot.targets)} 个匹配应用'
@@ -169,7 +169,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
             scope_hint=f'历史约 {slot.history_budget//1024}K Token'
         subtitle=scope_hint+' · 可能计费'
     elif view.always:
-        subtitle = '仅此配对 · 当前版本'
+        subtitle = '仅此配对 · 可撤销' if slot.tool_grant else '仅此配对 · 当前版本'
     text(52, 36, subtitle, 11, warning if view.always else muted, limit=width - 137)
     if resolved:
         dx = width - 83
@@ -270,12 +270,12 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
                 line(
                     [(mx + 12, yy + 18), (mx + 15, yy + 21), (mx + 22, yy + 14)], warning if i else accent, 1.55
                 )
-            text(mx + 30, yy + 11, ('本次登录始终允许' if slot.session_key else '始终允许该应用') if i else '仅本次', 12, fg, True)
+            text(mx + 30, yy + 11, ('本次登录始终允许' if slot.session_key else '始终允许' if slot.tool_grant else '始终允许该应用') if i else '仅本次', 12, fg, True)
             text(
                 mx + 30,
                 yy + 26,
                 (('仅限此模型的普通文字聊天' if i else '下一次发送仍需确认') if slot.session_key
-                 else ('仅此配对和当前版本，可在 Hub 撤销' if i else '下次启动仍需确认')),
+                 else (('仅此工具，可在 Hub 撤销' if i else '下次仍需确认') if slot.tool_grant else ('仅此配对和当前版本，可在 Hub 撤销' if i else '下次启动仍需确认'))),
                 10,
                 muted,
                 limit=mw - 37,
@@ -322,7 +322,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     main = w-31 if slot.remember or slot.session_key else w
     if not disabled:
         hit('approve', x, y, main, 31)
-    yes = ('本次登录始终允许' if slot.session_key else '始终允许该应用') if view.always else ('仅本次' if slot.session_key else '仅允许本次')
+    yes = ('本次登录始终允许' if slot.session_key else '始终允许' if slot.tool_grant else '始终允许该应用') if view.always else ('仅本次' if slot.session_key else '仅允许本次')
     text(x + main/2, y + 15.5, yes, 12, ink, True, True)
     if slot.remember or slot.session_key:
         x += main-95

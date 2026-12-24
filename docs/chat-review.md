@@ -132,3 +132,9 @@ Pop-Location
 ## preview.14 登录内授权
 
 dispatch.session_review=1 时，已启用 inline_review 的原生客户端可在普通文字请求中传入 login_id 和 history_rounds（0、3、6、12、24、49）。login_id 使用本次登录随机值，不保存，退出、重新配对或恢复逐次确认时更换。history_rounds 表示可带入的完整问答轮数上限。history_budget 表示历史文本的估算 token 预算，支持 4096、8192、16384、32768。客户端和服务分别核算，授权绑定预算，增加预算需重新确认。发送到 Hub 和向云端发送是两次独立选择。云端授权仅由 Hub 原生卡片的显式确认产生，按配对、窗口、登录、路由、配置、目标、工具范围及上下文范围隔离。文档、图片、工具结果及团队任务不能复用。不同范围的首次发送须重新确认。
+
+## preview.15 工具目录与播放提议
+
+普通问答协商 dispatch.proposals=1 后可在请求中设置 proposals=true。模型可通过 request_song、request_screening、request_weather、ask_media_kind 提出目标。仅处理当前流中已完成的对应 step.end.output，重新验证参数。提议工具自身不查询、不打开、不播放。客户端应展示完整目标和可选平台，用户确认后才能调用本地执行器。拒绝或关闭时不重试，不从模型普通文本中提取命令。
+
+同时支持 dispatch.request_access=1 的配对客户端可显式设置 request_access=true，必须同时开启 inline_review 和 proposals。模型可见当前应用允许申请的目录状态。只有兼容当前模型、运行环境及前置权限的函数可发起临时申请。禁止通过此机制直接传递宿主绑定、账户、密钥或跳过原有单项操作和外发审批。app_permission 在当前步骤上以独立 review_ref 展示。拒绝停止后续工具执行。仅本次仅批准此次请求；在允许持久化的工具上，选择始终允许后在本轮结束时按原配对修订保存，可在应用接入中撤销。

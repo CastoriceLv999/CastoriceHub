@@ -737,6 +737,76 @@ class DispatchTests(unittest.TestCase):
         self.assertEqual(saved.runtime('agent')['provider'], 'ollama')
         self.assertTrue(saved.runtime('agent')['offline'])
 
+    def test_request_tool_during_turn(self):
+        self.chat_setup()
+        with self.server():
+            _,auth=self.pair('castorice-md')
+            _,other=self.pair('another-client')
+            for permission in ['deny','once','always','granted']:
+                self.fake.requests.clear()
+                self.fake.responses=[call('op',{'name':'Demo'},'search_apps'),answer('done')]
+                body=dict(self.body(auth,'能找找 Demo 吗'),tools=[],proposals=True,request_access=True,
+                          inline_review=True,review_surface='chat',owner_window=311)
+                seen=[]
+                self.release_card.clear()
+                self.ready_card.clear()
+                with self.client.stream('POST',md.TURNS,headers=auth,json=body) as response:
+                    response.raise_for_status()
+                    events=[]
+                    for e in stream(response):
+                        events.append(e)
+                        if e.get('review_surface')!='chat':
+                            continue
+                        self.assertTrue(self.ready_card.wait(4))
+                        self.ready_card.clear()
+                        seen.append(e['review_kind'])
+                        if e['review_kind']=='app_permission':
+                            self.assertEqual(self.slot.tool_grant,'search_apps')
+                            self.choice=(permission,None)
+                        else:
+                            self.choice=('once',None)
+                        rect=dict(x=1,y=1,width=400,height=400)
+                        url=hp.ROOT+'/turns/'+body['request_id']+'/reviews/'+e['review_ref']+'/layout'
+                        frame=dict(seq=1,step_id=e['step_id'],visible=True,slot=rect,viewport=rect)
+                        self.client.post(url,headers=auth,json=frame).raise_for_status()
+                        self.release_card.set()
+                        self.assertTrue(self.slot.stop.wait(3))
+                        self.release_card.clear()
+                self.assertEqual(seen,([] if permission=='granted' else ['app_permission'])+
+                                 ([] if permission=='deny' else ['search_apps']),str(events)[:950])
+                self.assertEqual('search_apps' in self.caps(auth)['tools'],permission in ('always','granted'))
+                self.assertNotIn('search_apps',self.caps(other)['tools'])
+                self.dialog.assert_not_called()
+
+    def test_paired_proposals(self):
+        self.route = dict(mode='cloud', provider='dashscope', model='qwen4-35b-a3b', api_key='offline-test-key',
+                          base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')
+        with self.server():
+            _,auth=self.pair('castorice-md')
+            for question,name,args in [
+                ('来点周兴哲的挚友','request_song',dict(title='挚友',artist='周兴哲')),
+                ('我想重温胡歌那部繁花','request_screening',dict(title='繁花',actor='胡歌',kind='drama')),
+                ('出门带伞吗','request_weather',dict(city='')),
+                ('放一下繁花','ask_media_kind',dict(title='繁花',options=['drama','song']))]:
+                self.fake.requests.clear()
+                self.fake.responses=[call('offer',args,name),answer('等待确认')]
+                body=dict(self.body(auth,question),tools=[],proposals=True)
+                with self.client.stream('POST',md.TURNS,headers=auth,json=body) as response:
+                    response.raise_for_status()
+                    events=list(stream(response))
+                self.assertNotIn('approval.required',[e['type'] for e in events])
+                self.assertIn(name,str(self.fake.requests[0]['body'].get('tools')))
+                ends=[e for e in events if e['type']=='step.end' and e['step_id']=='offer']
+                self.assertEqual(len(ends),1,str(events)[:800])
+                self.assertEqual(ends[0]['status'],'completed',ends)
+                for field,value in args.items():
+                    self.assertEqual(ends[0]['output'][field],value)
+                self.assertFalse(self.sent)
+            self.fake.requests.clear()
+            self.fake.responses=[answer('hello')]
+            self.send(auth,dict(self.body(auth,'hello'),tools=[]),lambda *_:self.fail('unexpected'))
+            self.assertNotIn('request_song',str(self.fake.requests[0]['body'].get('tools')))
+
     def test_two_inline_decisions_same_step(self):
         self.route=dict(mode='cloud', provider='dashscope',model='qwen4-35b-a3b',api_key='offline-test-key',
                         base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')

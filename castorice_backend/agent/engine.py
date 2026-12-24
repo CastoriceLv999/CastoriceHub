@@ -356,6 +356,10 @@ class Turn:
         self._images = list(images)
         self._attachments = tuple(attachments)
         self._history = history_messages(history)
+        self.requestable = {}
+        self.granted = frozenset()
+        self.asking_access = {}
+        self.access_denied = False
         self._tools = {tool.name: tool for tool in tools}
         self._native = {tool.native: tool for tool in tools if tool.native}
         self._instructions = instructions
@@ -782,7 +786,9 @@ class Turn:
                 raise TurnStopped('tool_failed', text(self._lang, 'routing.changed'))
             if result.needs:
                 self._direct_reply = advice(result.needs, self._lang)
-        self._tools = {tool.name: tool for tool in result.tools}
+        from .media_proposals import Proposal
+        proposals = [tool for tool in self._tools.values() if isinstance(tool,Proposal)]
+        self._tools = {tool.name: tool for tool in [*result.tools,*proposals]}
         self._skills = result.skills
         self._instructions = (self._instructions or '') + '\n' + text(self._lang, 'routing.note')
         if any(isinstance(t, MCPTool) for t in result.tools):
@@ -1586,6 +1592,7 @@ class Turn:
         tools = [self._function_tool(spec) for spec in self._tools.values()
                  if spec.handler is not None and not (isinstance(spec, ClientTool)
                                                      and spec.capability.startswith('video.'))]
+        tools.extend(self._function_tool(spec) for name,spec in self.requestable.items() if name not in self._tools)
         capabilities: list[Any] = [
             NativeTool(DashScopeBuiltinTool(name=spec.native))  # type: ignore[arg-type]
             for spec in self._tools.values() if spec.native
@@ -1718,6 +1725,24 @@ class Turn:
         estimate = spec.estimate_cost(parsed) if spec.estimate_cost else None
         reason = self._over_budget(estimate)
         if reason is None:
+            if self.access_denied:
+                self._declined.add(call_id)
+                raise ToolFailed(text(self._lang,'tool.declined'))
+            if self.requestable.get(spec.name) is spec and spec.name not in self.granted:
+                if not self._app_guard or not self._app_guard():
+                    self._declined.add(call_id)
+                    raise ToolFailed(text(self._lang,'tool.declined'))
+                self.asking_access[call_id]=spec.name
+                try:
+                    args=parsed.model_dump_json()
+                    summary=f'{spec.title(self._lang)} · {spec.name}\n本次参数：{args}'
+                    answer=await self._ask(ctx,summary,estimate,choices=('once',))
+                finally:
+                    self.asking_access.pop(call_id,None)
+                if answer!='once' or self._cancel_requested or not self._app_guard() or self.access_denied:
+                    self.access_denied=True
+                    self._declined.add(call_id)
+                    raise ToolFailed(text(self._lang,'tool.declined'))
             if not await self._approve(spec, ctx, call_id, parsed, estimate):
                 self._declined.add(call_id)
                 raise ToolFailed(text(self._lang, 'tool.declined'))
@@ -1757,6 +1782,10 @@ class Turn:
                 if not rendered.failed:
                     self._failures.pop(spec.name, None)
                 result = self._with_citation_reminder(call_id, output)
+                from .media_proposals import Proposal
+                if isinstance(spec,Proposal):
+                    # The model receives only a static acknowledgement. No host data is read or returned.
+                    return 'Pending user confirmation in the host. Nothing has been executed.'
                 if self._cloud_results and not isinstance(ctx, _DirectCall):
                     # Return the very same serialized value the owner saw. Never truncate an export preview.
                     try:
@@ -1870,7 +1899,7 @@ class Turn:
                     yield ev.ReasoningDelta(text=delta.content_delta)
         elif isinstance(event, FunctionToolCallEvent):
             part = event.part
-            yield from self._open_step(part.tool_call_id, self._tools.get(part.tool_name), part.tool_name, _arguments(part.args))
+            yield from self._open_step(part.tool_call_id, self._tools.get(part.tool_name) or self.requestable.get(part.tool_name), part.tool_name, _arguments(part.args))
         elif isinstance(event, FunctionToolResultEvent):
             yield from self._function_result(event.part)
         elif isinstance(event, CastoriceStepProgress):
@@ -1881,7 +1910,7 @@ class Turn:
             estimate = event.cost_estimate
             yield ev.ApprovalRequired(
                 approval_id=event.approval_id, step_id=event.tool_call_id or '',
-                tool='cloud_export' if event.export_result else step.tool if step else event.tool_name or '',
+                tool='app_permission' if event.tool_call_id in self.asking_access else 'cloud_export' if event.export_result else step.tool if step else event.tool_name or '',
                 arguments_summary=event.arguments_summary,
                 cost_estimate=ev.CostEstimate(amount=float(estimate.amount), currency=estimate.currency) if estimate else None,
                 choices=list(event.choices) or None,

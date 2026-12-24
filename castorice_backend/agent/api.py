@@ -448,12 +448,16 @@ def agent_router(
         model = factory(route)
         if schedule:
             model = scheduler.wrap(model, route, pinned)
+        offer_actions = bool(app_policy and app_policy.proposals and not compatibility and not channel
+                             and not sources and not attachments and not images and not group and not direct_app
+                             and not notice and not code_info and not route.get('offline') and not cloud_preview
+                             and (not local or not capabilities or 'tools' in capabilities))
         coordination = None
         # A single compound instruction in Team can be planned. Explicit lines stay independent.
         single_goal = group is not None and len(group[1]) == 1
         cloud_planning = (remote and not attachments and not hybrid.TOOL_TASK.search(prompt)
                           and (not req.tools or single_goal) and not explicit and not channel and not privileged)
-        if (mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
+        if (not offer_actions and mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
                 and not (official_account(prompt) or video_query(prompt))
                 and not any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools)
                 and (single_goal or allowed is not None or req.tools is None or
@@ -519,6 +523,10 @@ def agent_router(
         if allowed is not None:
             carried.session_state['session_grants_only'] = True
         notes = _dated(instructions)
+        if offer_actions:
+            from .media_proposals import proposals
+            tools=[*tools,*proposals()]
+            notes+='\n用户请求歌曲、影视播放或当天天气时，用对应的 request_* 工具向应用提出请求。有歧义时只调用 ask_media_kind，不调用网页搜索或启动应用。只从用户提问和本次对话提取信息，不得包含私密数据或链接。由应用单独确认执行，不要冒充已执行。'
         if tools and not compatibility:
             notes += '\n' + agent_text(req.lang, 'cap.boundary')
         if mode == 'local':
@@ -546,6 +554,32 @@ def agent_router(
                 now = runtime('agent')
                 return planning.cloud_inference(now) and all(now.get(k) == route.get(k) for k in (
                     'connection', 'api_key', 'base_url', 'model', 'routing', 'tools_verified', 'allow_points'))
+        pending_tools = {}
+        if offer_actions and app_policy.request_access and app_policy.popup and app_policy.popup.chat:
+            app_catalogue=center.application_tools()
+            candidates=center.resolve(route,'paired',grants=set(app_catalogue))
+            visible={t.name for t in tools}
+            listing=[]
+            for name,entry in candidates.entries.items():
+                if name not in app_catalogue or name in visible:
+                    continue
+                spec=entry.spec
+                required=set(spec.requires)|set(dependencies(name))
+                reason=entry.reason
+                if not reason and not required<=app_policy.granted:
+                    reason='dependency'
+                if not reason and (spec.native or not spec.handler or not spec.parameters or entry.explicit):
+                    reason='provider_only'
+                if name in app_policy.granted and name in app_policy.requested:
+                    continue
+                if name.startswith('ext_') and name not in app_policy.granted:
+                    # Private third-party definitions are not exported to an unpaired caller.
+                    continue
+                if not reason:
+                    pending_tools[name]=spec
+                listing.append(name+' ('+(reason or ('已授权' if name in app_policy.granted else '可申请'))+')')
+            if listing:
+                notes+='\n当前应用工具目录。可申请的工具直接提出函数调用，等待用户同意后才执行。不可用时说明原因，不要声称已经执行。'+', '.join(listing)
         turn = engine.Turn(model, prompt, images=images, attachments=attachments, history=history, tools=tools, sources=sources,
                            instructions=notes, thinking=thinking, lang=req.lang, limits=limits(engine),
                            price=LOCAL_PRICE if local else price_for(route.get('model')),
@@ -560,6 +594,8 @@ def agent_router(
                            cloud_results=cloud_only and not compatibility,
                            cloud_destination=(route['model'] + ' · ' + planning.disclosure(route)['execution']['destination'])
                            if cloud_only else '')
+        turn.requestable=pending_tools
+        turn.granted=app_policy.granted if app_policy else frozenset()
         return turn, original, [item.file_id for item in attachments], route.get('model')
 
     async def run_events(turn: Any, record: Any, *, external: bool = False) -> AsyncIterator[Any]:

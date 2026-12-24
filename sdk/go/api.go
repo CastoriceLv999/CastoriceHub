@@ -33,6 +33,8 @@ type Capabilities struct {
 		CommonDefaults bool            `json:"common_defaults"`
 		NativeReview   int             `json:"native_review"`
 		InlineReview   int             `json:"inline_review"`
+		Proposals      int             `json:"proposals"`
+		RequestAccess  int             `json:"request_access"`
 		SessionReview  int             `json:"session_review"`
 		ChatReview     int             `json:"chat_review"`
 		IntentCatalog  json.RawMessage `json:"intent_catalog"`
@@ -171,6 +173,8 @@ type Excerpt struct {
 	Page  int    `json:"page,omitempty"`
 }
 type Turn struct {
+	RequestAccess  bool   `json:"request_access,omitempty"`
+	Proposals      bool   `json:"proposals,omitempty"`
 	HistoryBudget  int    `json:"history_budget,omitempty"`
 	HistoryRounds  int    `json:"history_rounds,omitempty"`
 	LoginID        string `json:"login_id,omitempty"`

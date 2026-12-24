@@ -74,6 +74,9 @@ class AppPolicy:
     notice: common.Notice | None = None
     direct_app: str = ''
     popup: Review | None = None
+    proposals: bool = False
+    request_access: bool = False
+    granted: frozenset[str] = frozenset()
 
     @staticmethod
     def describe(snapshot, route, grants):

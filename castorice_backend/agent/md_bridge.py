@@ -192,10 +192,13 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if paired:
             extra['service_protocol'] = SERVICE_PROTOCOL
             extra['dispatch'] = AppPolicy.describe(current, route, tools)
+            if not route.get('offline') and route.get('tools_verified',True):
+                extra['dispatch']['proposals']=1
             if service.native_reviews:
                 extra['dispatch']['native_review'] = 1
                 extra['dispatch']['chat_review'] = 1
                 extra['dispatch']['inline_review'] = 1
+                extra['dispatch']['request_access'] = 1
                 extra['dispatch']['session_review'] = 1
             for name, row in details.items():
                 if hub_review(name):
@@ -284,6 +287,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         settings_page(request)
         body = await read_body(request, AppDecision)
         job = active.get(key)
+        if job and approval_id in job.reviews and job.reviews[approval_id].tool=='app_permission':
+            raise HTTPException(403,'请在已配对应用内确认权限')
         if job and job.policy and job.policy.popup and job.policy.popup.provisional:
             raise HTTPException(403, '请在本机弹窗中确认此临时请求')
         if not job or not job.policy or approval_id not in job.reviews:
@@ -529,6 +534,14 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
+        if not body.request_access:
+            excluded.add('request_access')
+        elif not body.inline_review or not body.proposals:
+            raise HTTPException(422,{'code':'inline_review_required'})
+        if not body.proposals:
+            excluded.add('proposals')
+        elif chat or 'pairing_id' not in state.keys() or body.host or body.context:
+            raise HTTPException(422,{'code':'invalid_proposal_scope'})
         if not body.history_budget:
             excluded.add('history_budget')
         if not body.history_rounds:
@@ -605,13 +618,18 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 intent = common.intent(body.messages[-1].content)
                 if intent:
                     direct = intent.app
+            if body.request_access and notice and notice.reason in ('permission_required','not_selected') and not direct:
+                # A negotiated native card can ask during the turn; don't stop at a settings hint.
+                notice=None
             # Privileged actions only receive the latest instruction. An ordinary
             # follow-up should not lose its history because launch_app was offered.
             if (body.history_rounds and len(body.messages)>1 and auto and not body.host
                     and not body.context and not intent and not direct and not notice):
                 selected=[name for name in selected if not hub_review(name)]
             policy = AppPolicy(state['client_id'], state['pairing_id'], auto, frozenset(selected),
-                               SETUP_GRANT in grants, authorized, notice, direct, popup)
+                               SETUP_GRANT in grants, authorized, notice, direct, popup,
+                               proposals=body.proposals and route['dispatch'].get('proposals')==1,
+                               request_access=body.request_access, granted=frozenset(grants))
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})
         if not set(selected) <= allowed:
@@ -669,12 +687,23 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                     Timeline(key, turn.message_id), channel, policy)
         headers = {**HEADERS, 'X-Request-Id': key, 'Location': location}
 
+        remembered_tools=set()
         async def finish() -> None:
             try:
                 await job.close()
             finally:
                 job.timeline.finish()
                 active.pop(key, None)
+                if remembered_tools and policy and policy.current():
+                    from .pairing import Update
+                    names=sorted(set(json.loads(state['tools']))|remembered_tools)
+                    if len(names)<=32:
+                        try:
+                            validate_app(names)
+                            pairings.change(policy.pairing_id,Update(revision=state['revision'],tools=names),invalidate)
+                        except HTTPException:
+                            # A newer owner decision takes precedence. Never retry with a new revision.
+                            pass
 
         async def prompt_owner(event):
             # Web review and native dialog race for the same single-use approval.
@@ -694,12 +723,15 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                     return
                 mode, index = choice
                 login_grant = mode=='session' and slot and slot.session_key and event.tool in ('cloud_inference','cloud_tool')
-                approved = mode=='once' or bool(login_grant) or (mode=='always' and event.tool=='launch_app')
+                grant_name = slot.tool_grant if mode=='always' and slot and event.tool=='app_permission' else ''
+                approved = mode=='once' or bool(login_grant) or bool(grant_name) or (mode=='always' and event.tool=='launch_app')
                 if approved and event.tool == 'launch_app':
                     policy.popup.native_approved = True
-                answer = job.turn.decide(aid, approved, scope='always' if mode == 'always' else None,
+                answer = job.turn.decide(aid, approved, scope='always' if mode == 'always' and event.tool=='launch_app' else None,
                                          target_index=index)
                 if answer is not None:
+                    if grant_name:
+                        remembered_tools.add(grant_name)
                     if login_grant:
                         cache=policy.popup.manager.cloud_sessions
                         if len(cache)>=128:
@@ -746,6 +778,18 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                             slot = policy.popup.card(event)
                         else:
                             slot = policy.popup.action_card(event)
+                            if event.tool=='app_permission':
+                                name=job.turn.asking_access.get(event.step_id)
+                                if name in job.turn.requestable and name not in policy.granted and not name.startswith('ext_'):
+                                    names=sorted(set(policy.granted)|remembered_tools|{name})
+                                    if len(names)<=32:
+                                        try:
+                                            validate_app(names)
+                                        except HTTPException:
+                                            pass
+                                        else:
+                                            slot.tool_grant=name
+                                            slot.remember=True
                         if not slot:
                             job.card_errors.add(event.step_id)
                             job.turn.decide(event.approval_id, False)
