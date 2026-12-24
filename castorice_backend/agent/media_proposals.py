@@ -37,7 +37,7 @@ class Proposal(ToolSpec):
     """No account access, local read, network, file or playback operation."""
 
 
-def proposals():
+def proposals(*, bili=False):
     async def propose(ctx, args):
         return "等待用户在应用内确认。尚未执行，不得声称已播放或已查询。"
 
@@ -46,7 +46,9 @@ def proposals():
                         parameters=schema,handler=propose,default=False,
                         render=lambda _,args,lang: Rendered(title,output=args))
 
-    return [
+    video = [spec("request_bilibili", "请求在 B 站查找视频", Request,
+                  "用户要求在 B 站搜索或播放视频时调用。应用用本轮原话核对作者和标题。参数为空，不填链接、BV 号或账号。")] if bili else []
+    return video + [
         spec("ask_media_kind","请用户选择播放类型",Clarify,
              "歌曲、电影、电视剧、综艺可能同名且上下文无法确定播放类型时，只调用此工具。title 为作品原名，options 只列有可能的类型。不得擅自选择或再调用播放工具。"),
         spec("request_song","请求播放歌曲",Song,

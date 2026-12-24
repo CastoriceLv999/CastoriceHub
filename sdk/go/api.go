@@ -34,6 +34,7 @@ type Capabilities struct {
 		NativeReview   int             `json:"native_review"`
 		InlineReview   int             `json:"inline_review"`
 		Proposals      int             `json:"proposals"`
+		BiliProposal   int             `json:"bili_proposal"`
 		RequestAccess  int             `json:"request_access"`
 		SessionReview  int             `json:"session_review"`
 		ChatReview     int             `json:"chat_review"`
@@ -175,6 +176,7 @@ type Excerpt struct {
 type Turn struct {
 	RequestAccess  bool   `json:"request_access,omitempty"`
 	Proposals      bool   `json:"proposals,omitempty"`
+	BiliProposal   bool   `json:"bili_proposal,omitempty"`
 	HistoryBudget  int    `json:"history_budget,omitempty"`
 	HistoryRounds  int    `json:"history_rounds,omitempty"`
 	LoginID        string `json:"login_id,omitempty"`

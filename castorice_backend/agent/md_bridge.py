@@ -194,6 +194,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             extra['dispatch'] = AppPolicy.describe(current, route, tools)
             if not route.get('offline') and route.get('tools_verified',True):
                 extra['dispatch']['proposals']=1
+                extra['dispatch']['bili_proposal']=1
             if service.native_reviews:
                 extra['dispatch']['native_review'] = 1
                 extra['dispatch']['chat_review'] = 1
@@ -538,6 +539,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             excluded.add('request_access')
         elif not body.inline_review or not body.proposals:
             raise HTTPException(422,{'code':'inline_review_required'})
+        if not body.bili_proposal:
+            excluded.add('bili_proposal')
+        elif not body.proposals or body.dispatch != 'auto':
+            raise HTTPException(422,{'code':'invalid_proposal_scope'})
         if not body.proposals:
             excluded.add('proposals')
         elif chat or 'pairing_id' not in state.keys() or body.host or body.context:
@@ -599,6 +604,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 allowed = set(dispatch['auto_tools'])
                 # Do not infer an action from a document, host operation or earlier conversation.
                 intent = None if body.context or body.host else common.intent(body.messages[-1].content)
+                if (body.bili_proposal and dispatch.get('bili_proposal') == 1 and omitted
+                        and (common.official_account(body.messages[-1].content) or common.video_query(body.messages[-1].content))):
+                    # A native proposal has no web-search or browser permission requirement.
+                    intent = None
                 if omitted and dispatch['common_defaults'] and intent:
                     selected = [name for name in dispatch['common_tools'] if name in intent.needs]
                 if intent and (omitted or selected) and not any(
@@ -629,6 +638,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             policy = AppPolicy(state['client_id'], state['pairing_id'], auto, frozenset(selected),
                                SETUP_GRANT in grants, authorized, notice, direct, popup,
                                proposals=body.proposals and route['dispatch'].get('proposals')==1,
+                               bili_proposal=body.bili_proposal,
                                request_access=body.request_access, granted=frozenset(grants))
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})

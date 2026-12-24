@@ -75,6 +75,7 @@ class AppPolicy:
     direct_app: str = ''
     popup: Review | None = None
     proposals: bool = False
+    bili_proposal: bool = False
     request_access: bool = False
     granted: frozenset[str] = frozenset()
 

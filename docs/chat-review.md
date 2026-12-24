@@ -138,3 +138,7 @@ dispatch.session_review=1 时，已启用 inline_review 的原生客户端可在
 普通问答协商 dispatch.proposals=1 后可在请求中设置 proposals=true。模型可通过 request_song、request_screening、request_weather、ask_media_kind 提出目标。仅处理当前流中已完成的对应 step.end.output，重新验证参数。提议工具自身不查询、不打开、不播放。客户端应展示完整目标和可选平台，用户确认后才能调用本地执行器。拒绝或关闭时不重试，不从模型普通文本中提取命令。
 
 同时支持 dispatch.request_access=1 的配对客户端可显式设置 request_access=true，必须同时开启 inline_review 和 proposals。模型可见当前应用允许申请的目录状态。只有兼容当前模型、运行环境及前置权限的函数可发起临时申请。禁止通过此机制直接传递宿主绑定、账户、密钥或跳过原有单项操作和外发审批。app_permission 在当前步骤上以独立 review_ref 展示。拒绝停止后续工具执行。仅本次仅批准此次请求；在允许持久化的工具上，选择始终允许后在本轮结束时按原配对修订保存，可在应用接入中撤销。
+
+### preview.16 配对工具
+自动调度时省略 tools 才能沿用中枢默认范围，显式空数组保留用户手动取消工具的意图。申请权限仍需要协商 inline_review 和 request_access。可见的目录不代表获准执行。
+当 dispatch.bili_proposal 为 1 且应用能核验发布账号时，可在 auto 请求同时设置 proposals 和 bili_proposal 为 true。request_bilibili 的输入与输出均为空对象。应用只从本轮用户原文构造检索条件，等待用户确认，忽略模型生成的网址。拒绝或取消后不得继续。

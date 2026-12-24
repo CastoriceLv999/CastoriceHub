@@ -525,7 +525,9 @@ def agent_router(
         notes = _dated(instructions)
         if offer_actions:
             from .media_proposals import proposals
-            tools=[*tools,*proposals()]
+            tools=[*tools,*proposals(bili=app_policy.bili_proposal)]
+            if app_policy.bili_proposal:
+                notes+='\n用户要求在 B 站查找或播放视频时，调用 request_bilibili，由应用确认和核验结果。不要自行编造链接或改为手动操作指南。'
             notes+='\n用户请求歌曲、影视播放或当天天气时，用对应的 request_* 工具向应用提出请求。有歧义时只调用 ask_media_kind，不调用网页搜索或启动应用。只从用户提问和本次对话提取信息，不得包含私密数据或链接。由应用单独确认执行，不要冒充已执行。'
         if tools and not compatibility:
             notes += '\n' + agent_text(req.lang, 'cap.boundary')
@@ -559,7 +561,7 @@ def agent_router(
             app_catalogue=center.application_tools()
             candidates=center.resolve(route,'paired',grants=set(app_catalogue))
             visible={t.name for t in tools}
-            listing=[]
+            listing=[name+' (本轮已选)' for name in sorted(visible)]
             for name,entry in candidates.entries.items():
                 if name not in app_catalogue or name in visible:
                     continue
@@ -570,16 +572,14 @@ def agent_router(
                     reason='dependency'
                 if not reason and (spec.native or not spec.handler or not spec.parameters or entry.explicit):
                     reason='provider_only'
-                if name in app_policy.granted and name in app_policy.requested:
-                    continue
                 if name.startswith('ext_') and name not in app_policy.granted:
                     # Private third-party definitions are not exported to an unpaired caller.
                     continue
                 if not reason:
                     pending_tools[name]=spec
-                listing.append(name+' ('+(reason or ('已授权' if name in app_policy.granted else '可申请'))+')')
+                listing.append(name+' · '+entry.title(req.lang)+' ('+(reason or ('已授权' if name in app_policy.granted else '可申请'))+')')
             if listing:
-                notes+='\n当前应用工具目录。可申请的工具直接提出函数调用，等待用户同意后才执行。不可用时说明原因，不要声称已经执行。'+', '.join(listing)
+                notes+='\n当前应用工具目录。已授权或可申请的工具直接提出函数调用，等待应用确认。应用操作由本机执行，不要因为你在云端而拒绝调用。不可用时说明原因，不要声称已经执行。'+', '.join(listing)
         turn = engine.Turn(model, prompt, images=images, attachments=attachments, history=history, tools=tools, sources=sources,
                            instructions=notes, thinking=thinking, lang=req.lang, limits=limits(engine),
                            price=LOCAL_PRICE if local else price_for(route.get('model')),

@@ -778,6 +778,26 @@ class DispatchTests(unittest.TestCase):
                 self.assertNotIn('search_apps',self.caps(other)['tools'])
                 self.dialog.assert_not_called()
 
+    def test_cloud_bili_opt_in_and_auto_launch(self):
+        self.route = dict(mode='cloud', provider='dashscope', model='qwen4-35b-a3b',
+                          api_key='offline-test-key',base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')
+        choices=Mock(return_value=('deny',None))
+        self.enable_popup(choices)
+        with self.server():
+            _,auth=self.pair('castorice-md')
+            self.assertEqual(self.caps(auth)['dispatch']['bili_proposal'],1)
+            events=self.popup_turn(auth,proposals=True,bili_proposal=True)
+            self.assertEqual([e['status'] for e in events if e['type']=='step.end'],['declined'],events)
+            self.assertFalse(self.sent)
+            self.assertFalse(self.fake.requests)
+            self.fake.responses=[call('offer',{},'request_bilibili'),answer('等待确认')]
+            body=dict(self.auto_request(auth,'帮我播放B站原神官方芙宁娜角色演示视频'),proposals=True,bili_proposal=True)
+            with self.client.stream('POST',md.TURNS,headers=auth,json=body) as response:
+                response.raise_for_status()
+                events=list(stream(response))
+            self.assertTrue(any(e['type']=='step.end' and e['status']=='completed' and e['step_id']=='offer' for e in events),events)
+            self.assertIn('request_bilibili',str(self.fake.requests[0]['body'].get('tools')))
+
     def test_paired_proposals(self):
         self.route = dict(mode='cloud', provider='dashscope', model='qwen4-35b-a3b', api_key='offline-test-key',
                           base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')
