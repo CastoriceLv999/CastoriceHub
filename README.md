@@ -1,5 +1,7 @@
 # Castorice Hub
 
+English · [简体中文](README.zh-CN.md)
+
 [![Windows checks](https://github.com/CastoriceLv999/CastoriceHub/actions/workflows/ci.yml/badge.svg)](https://github.com/CastoriceLv999/CastoriceHub/actions/workflows/ci.yml)
 
 A Windows x64 service for sharing Agent capabilities across desktop applications. Castorice Hub runs a local web interface, coordinates up to six workers, and exposes a paired loopback API for clients such as Castorice MD.
@@ -10,6 +12,16 @@ A Windows x64 service for sharing Agent capabilities across desktop applications
 | Tools | Document search, desktop actions, reviewed local code, sandboxed Python and optional MCP services |
 | Integrations | Short-code pairing, app-specific grants, host capability negotiation and SSE task updates |
 | Maintenance | Versioned installation, signed release metadata, process leases and rollback through the [Go SDK](sdk/go/README.md) |
+
+## Download
+
+Preview builds for Windows x64 are on the [release page](https://github.com/CastoriceLv999/CastoriceHub/releases/tag/hub-preview). Choose the highest version number.
+
+- **Lite** shows initials for team members. **Full** adds seven animated portraits. The features are the same.
+- Castorice MD users can install the Hub from **设置 → Agent 中枢**, which verifies the release signature.
+- To run it separately, extract the entire ZIP and run `.\CastoriceHub.exe open`. The program has no Authenticode signature, so Windows may show a warning.
+
+See the [standalone guide](docs/standalone-hub.md) for start, stop, upgrade and model setup.
 
 ## Run from source
 
@@ -42,22 +54,19 @@ A public checkout builds **Lite** with initials. **Full** uses the same code and
 
 ## Integration and maintenance
 
-- [Windows application launch receipts](docs/native-review.md#启动结果)
-
-- [In-chat launch approval preview and MD integration](docs/chat-review.md)
-- [Native confirmations for paired desktop applications](docs/native-review.md)
-
-- [Common permissions, automatic selection and MD integration](docs/common-permissions.md)
-
-- [Native video sessions, Bilibili dispatch and MD integration](docs/native-video.md)
-- [Visible browser, playback verification and MD handlers](docs/visible-browser.md)
-
 - [Setup, model providers and operation](docs/standalone-hub.md) · [Agent and tool guide](docs/agent-guide.md)
 - [Adaptive routing and privacy](docs/adaptive-routing.md) · [Team profiles and task recovery](docs/team-protocol.md)
 - [Signing, lifecycle and SDK integration](docs/hub-service.md) · [App pairing](docs/local-pairing.md)
+- [Shared model and API configuration](docs/shared-models.md) · [Common permissions and automatic selection](docs/common-permissions.md)
 - [Tool dispatch](docs/application-dispatch.md) · [Host operations](docs/host-protocol.md)
+- [In-chat approvals](docs/chat-review.md) · [Native confirmations](docs/native-review.md) · [Launch receipts](docs/native-review.md#启动结果)
+- [Native video sessions and Bilibili](docs/native-video.md) · [Visible browser and playback checks](docs/visible-browser.md)
 - [Castorice MD integration](docs/castorice-md.md) · [MD team UI](docs/castorice-md-team.md)
 
-The repository contains the shared FastAPI backend in `castorice_backend/`, the Vite UI in `castorice_vue/`, the Windows launcher and build scripts in `desktop/`, and the client library in `sdk/go/`. It is maintained separately from [Castorice AI](https://github.com/CastoriceLv999/CastoriceAI). The optional Electron application and the MD editor have their own source trees.
+The repository contains the shared FastAPI backend in `castorice_backend/`, the Vite UI in `castorice_vue/`, the Windows launcher and build scripts in `desktop/`, and the client library in `sdk/go/`. It is maintained separately from [Castorice AI](https://github.com/CastoriceLv999/CastoriceAI). The optional Electron application and the MD editor have their own source trees. Castorice MD downloads are in [CastoriceMD-Releases](https://github.com/CastoriceLv999/CastoriceMD-Releases).
 
 Use a dedicated Windows user account for sensitive work. The local management interface trusts the current OS user. Never commit API credentials, logs, private keys or local documents. Review provider destinations, file access and executable code before approval.
+
+## License
+
+The source code is released under the [MIT License](LICENSE). Third-party dependencies keep their own licenses. The license does not cover the Castorice character, related game artwork or the names of other products, which belong to their owners.
