@@ -63,6 +63,8 @@ a 43-character ASCII secret. Compute the lowercase hex SHA-256 digest
 of the **encoded ASCII secret**. Only that digest is sent at initiation.
 The client keeps the secret private until a successful review and hub check.
 
+Castorice Studio keeps the client ID shown below across upgrades. The display name can change without creating a new pairing or altering permissions. Other applications must use their own IDs.
+
 `POST /pairings/start` example
 
 ```json
@@ -129,14 +131,14 @@ conversation namespaces, approvals and receipts. Saving a permission change
 invalidates that application's active requests and agreements. Revocation
 also deletes its verifier. Past messages are retained under the existing
 history policy. The local user, model configuration and cost limits remain
-shared. Old MD manual pairing remains available through **MD 接入**.
+shared. Old Studio manual pairing remains available through **Studio 接入**.
 Clients that intentionally reuse one old manual key still share its grants.
 Application identifiers are routing labels. As with the original local
 settings API, the hub assumes a trusted Windows account and local programs.
 The controls separate paired client access, not hostile code running as
 the same OS user. Authorize only trusted applications.
 
-## MD integration handoff
+## Studio integration handoff
 
 The [Go SDK](../sdk/go/README.md) supports the client link layout and Windows
 DPAPI. Use [service leases](hub-service.md) to keep the shared instance running.

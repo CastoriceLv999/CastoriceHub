@@ -332,7 +332,7 @@ class DispatchTests(unittest.TestCase):
             card=choices.call_args.args[1]
             self.assertTrue(card.remember)
             self.assertIn('云·原神',card.summary)
-            self.assertIn('castorice-md',card.footer)
+            self.assertIn('Castorice Studio',card.footer)
             self.assertEqual(choices.call_count,1)
             self.assertNotIn('Genshin.exe',str(events))
             url=hp.CLIENTS+'/reviews'

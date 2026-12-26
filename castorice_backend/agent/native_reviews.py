@@ -15,7 +15,7 @@ import weakref
 from . import windows_review
 from .chat_review import Slot
 from .desktop import _direct_request
-from .md_protocol import digest
+from .md_protocol import client_label, digest
 
 # Longer reviews, code and data export use the full, existing settings surface.
 LABELS = {
@@ -141,7 +141,7 @@ class Review:
         options = self.targets.pop(event.step_id, ())
         if not options or len(options) != (len(event.targets) if event.targets else 1):
             return None
-        return Slot(event.step_id, self.window, options, f'请求方  {self.client}   ·   配对 {self.short_id}',
+        return Slot(event.step_id, self.window, options, f'请求方  {client_label(self.client)}   ·   配对 {self.short_id}',
                     bool(self.remember_key and 'always' in (event.choices or ())),self.provisional)
 
     def action_card(self,event):
@@ -150,7 +150,7 @@ class Review:
         if getattr(event,'cost_estimate',None):
             summary=f'预计费用 {event.cost_estimate.amount} {event.cost_estimate.currency}\n'+summary
         targets=tuple((str(name),'') for name in event.targets or ())
-        footer=f'请求方  {self.client}   ·   配对 {self.short_id}'
+        footer=f'请求方  {client_label(self.client)}   ·   配对 {self.short_id}'
         return Slot(event.step_id,self.window,targets,footer,False,
                     action=(title,event.tool,summary))
 
@@ -190,7 +190,7 @@ class Review:
         if event.tool not in ('cloud_inference','cloud_tool','cloud_export'):
             return None
         title = {'cloud_inference':'云端推理','cloud_export':'发送工具结果','cloud_tool':'云端请求'}[event.tool]
-        footer = f'请求方  {self.client}   ·   配对 {self.short_id}'
+        footer = f'请求方  {client_label(self.client)}   ·   配对 {self.short_id}'
         return Slot(event.step_id,self.window,(),footer,False,
                     cloud=(title,destination,event.arguments_summary))
 
@@ -250,7 +250,7 @@ class Review:
         summary = event.arguments_summary
         if self.provisional:
             summary = '此应用尚无本轮启动权限。允许后只启动下方确认的目标。\n\n' + summary
-        card = Card(LABELS[event.tool], summary, f'请求方  {self.client}    ·    配对 {self.short_id}',
+        card = Card(LABELS[event.tool], summary, f'请求方  {client_label(self.client)}    ·    配对 {self.short_id}',
                     targets, remember, getattr(event,"theme","") if event.tool=="shared_model_config" else "")
         async with self.manager.lock:
             if not self.live():

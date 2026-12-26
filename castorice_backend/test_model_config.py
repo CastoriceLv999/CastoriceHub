@@ -161,7 +161,7 @@ class ConfigGlassTest(unittest.TestCase):
         from agent.chat_paint import paint
         from agent.native_reviews import Card
         for theme in ("dark","light"):
-            card=Card("更改全局 Agent 模型与 API","所有已授权应用后续的 Agent 请求将使用此配置。\n智能调度 · 面壁智能 · MiniCPM-V-4.7-35B-A3B\n对话和上下文可能发往云端并产生费用。","请求方  castorice-md  ·  配对 12345678",(),False,theme)
+            card=Card("更改全局 Agent 模型与 API","所有已授权应用后续的 Agent 请求将使用此配置。\n智能调度 · 面壁智能 · MiniCPM-V-4.7-35B-A3B\n对话和上下文可能发往云端并产生费用。","请求方  Castorice Studio  ·  配对 12345678",(),False,theme)
             surface=ConfigSurface(None,card,threading.Event())
             for scale in (1,1.5,2):
                 width=round(430*scale)

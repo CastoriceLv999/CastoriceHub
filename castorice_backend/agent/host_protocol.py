@@ -86,7 +86,7 @@ class Offer(StrictBody):
                     or (reset and (proposal.key != 'ambient-theme' or 'value' in proposal.model_fields_set))
                     or (not reset and (self.capabilities != ['app.settings.set'] or proposal.value is None
                                         or (proposal.key == 'ambient-theme' and proposal.value == 0)))):
-                raise ValueError('Expected exactly one MD setting proposal')
+                raise ValueError('Expected exactly one Studio setting proposal')
         if len(set(self.capabilities)) != len(self.capabilities) or len(set(self.versions)) != len(self.versions):
             raise ValueError('Duplicate entries')
         return self

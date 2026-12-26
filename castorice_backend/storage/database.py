@@ -141,7 +141,7 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX costs_by_time ON costs (created_at);
     CREATE INDEX costs_by_reference ON costs (reference) WHERE reference IS NOT NULL;
     """,
-    # 4: the MD pairing and durable receipt for each external turn. Keep a receipt after
+    # 4: the Studio pairing and durable receipt for each external turn. Keep a receipt after
     # conversation deletion: retrying an old operation must never purchase it again.
     """
     CREATE TABLE md_link (
@@ -165,7 +165,7 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE messages ADD COLUMN skills TEXT;
     """,
-    # 6: keep the legacy MD pairing intact. Separately paired apps have unique receipt namespaces.
+    # 6: keep the legacy Studio pairing intact. Separately paired apps have unique receipt namespaces.
     """
     CREATE TABLE hub_identity (
         singleton INTEGER PRIMARY KEY CHECK(singleton = 1),

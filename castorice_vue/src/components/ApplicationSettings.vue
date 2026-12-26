@@ -153,7 +153,7 @@
             </fieldset>
           </div>
         </div>
-        <footer v-if="tab==='clients'"><span>配对与权限在本页单独保存。旧版 MD 密钥仍在「MD 接入」管理。</span></footer>
+        <footer v-if="tab==='clients'"><span>配对与权限在本页单独保存。旧版 Studio 密钥仍在「Studio 接入」管理。</span></footer>
         <footer v-else-if="tab==='team'"><span>头像更换后立即生效。显示名需单独保存，角色 ID 保持不变。</span></footer>
         <footer v-else-if="tab==='md'"><span>此页的接入设置独立保存。切换页面后不再显示新密钥。</span></footer>
         <footer v-else><span v-if="disabled">有任务正在进行，停止或完成后可修改设置。</span><span v-else-if="editingMcp">请先应用工具选择或取消编辑。</span><span v-else>密钥仅用于服务认证，不进入对话内容或导出文件。</span><button :disabled="busy || editingMcp" @click="load">重新载入</button><button :disabled="busy || disabled || !draft || editingMcp" @click="save">{{busy?'处理中…':'保存设置'}}</button></footer>
@@ -166,6 +166,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import AvatarPicker from './AvatarPicker.vue'
 import { capabilities, refreshCapabilities } from '../composables/useAgentCapabilities.js'
 import { application, connectionAllowed, defaultAppearance, loadApplicationSettings, pickModel, refreshModels, saveApplicationSettings, settingsRequest, suitableModels } from '../composables/useApplicationSettings.js'
+import { clientLabel } from '../utils/mdLink.js'
 import { addFolder, filterFolders } from '../utils/folders.js'
 const MdLinkSettings = defineAsyncComponent(() => import('./MdLinkSettings.vue'))
 const ClientSettings = defineAsyncComponent(() => import('./ClientSettings.vue'))
@@ -183,7 +184,7 @@ async function recheck() {
   notice.value = runtimeInfo.value ? '已更新本机能力，不启动模型。' : '请先保存智能调度配置再检测。'
 }
 const draft = ref(null), dialog = ref(null), busy = ref(false), error = ref(''), notice = ref(''), tab = ref(props.initialTab), showKey = ref({}), diagnostics = ref('')
-const tabs = [['connections','连接与 API'],['models','模型与功能'],['team','Agent 团队'],['skills','技能库'],['mcp','MCP 工具'],['clients','应用接入'],['md','MD 接入'],['identity','角色与头像'],['appearance','背景与外观'],['parameters','功能参数'],['data','数据与隐私'],['about','关于与诊断']]
+const tabs = [['connections','连接与 API'],['models','模型与功能'],['team','Agent 团队'],['skills','技能库'],['mcp','MCP 工具'],['clients','应用接入'],['md','Studio 接入'],['identity','角色与头像'],['appearance','背景与外观'],['parameters','功能参数'],['data','数据与隐私'],['about','关于与诊断']]
 const modules = [['chat','普通聊天','本地与云端可切换。'],['vision','图片理解','需要视觉模型；OCR 模式跟随普通聊天。'],['document','文档回答','阅读检索片段并回答，不等同于嵌入模型。'],['embedding','文档检索','使用专用嵌入模型；索引与查询始终使用同一配置。'],['agent','Agent','此处保留本机模型供纯端、离线和混合模式使用。下方 Agent 智能协作可选百炼或面壁云端，无需安装 Ollama。'],['web_search','联网搜索','云端＋本地的常规搜索和网页读取使用此百炼模型，按用量计费。纯端公开搜索和 B 站视频直连不调用此模型。'],['image','图片生成','当前仅适配百炼原生图片接口，参数需与模型兼容。'],['video','视频生成','当前仅适配百炼视频接口；不会通过连接测试生成视频。']]
 const clone = value => JSON.parse(JSON.stringify(value))
 const desktop = window.castoriceDesktop
@@ -261,7 +262,7 @@ async function previewSetup() {
     const { mode, provider } = result.proposal
     const label = {local:'纯端',offline:'完全离线',hybrid:'智能调度',cloud:'百炼云端',modelbest:'面壁云端'}[mode]
     const service = provider === 'modelbest' ? ' · 面壁智能' : provider === 'dashscope' ? ' · 阿里云百炼' : ''
-    if (!label || !confirm(result.client_id + ' 建议使用“' + label + service +
+    if (!label || !confirm(clientLabel(result.client_id) + ' 建议使用“' + label + service +
         '”。这会影响所有共享中枢的应用。云端请求可能计费。将建议载入草稿？仍需手动保存。')) return
     const policy = draft.value.coordination
     policy.offline = mode === 'offline'
@@ -270,7 +271,7 @@ async function previewSetup() {
       policy.hybrid_strategy = 'adaptive'
       policy.hybrid_provider = provider
     }
-    notice.value = '已载入 ' + result.client_id + ' 的建议。请检查模型和费用，点击保存设置后才会生效。'
+    notice.value = '已载入 ' + clientLabel(result.client_id) + ' 的建议。请检查模型和费用，点击保存设置后才会生效。'
   } catch(e) { error.value = e.message }
 }
 onMounted(async()=>{document.body.style.overflow='hidden';await load();await previewSetup();await nextTick();dialog.value?.focus()})

@@ -11,6 +11,10 @@ from pathlib import Path
 from .windows_apps import clean
 
 
+# Both installer generations use MyGo's normal File → Exit command.
+_STUDIO_NAMES = {'castorice studio', 'castorice md'}
+
+
 @dataclass(frozen=True)
 class Window:
     hwnd: int
@@ -159,7 +163,7 @@ def _snapshot(hwnd: int, pid: int, process) -> Window | None:
             or not _caption(hwnd, title, len(title)) or not clean(path.value) or not clean(title.value)):
         return None
     app = Path(path.value)
-    if not _visible(hwnd) and app.name.casefold() != 'castorice md.exe':
+    if not _visible(hwnd) and (app.suffix.casefold() != '.exe' or app.stem.casefold() not in _STUDIO_NAMES):
         return None
     if app.stem.lower() in {'explorer', 'shellexperiencehost', 'startmenuexperiencehost', 'taskmgr',
                             'dwm', 'winlogon', 'csrss', 'lsass', 'services', 'svchost', 'sihost',
@@ -201,7 +205,7 @@ def request_close(target: Window) -> str:
         if (_snapshot(target.hwnd, target.pid, process) != target
                 or _window_pid(target.hwnd) != target.pid or _wait(process, 0) != 258):
             return 'changed'
-        if target.name.casefold() == 'castorice md' and _class_name(target.hwnd) == 'MyGoWindow':
+        if target.name.casefold() in _STUDIO_NAMES and _class_name(target.hwnd) == 'MyGoWindow':
             if not _md_exit(target, process):
                 return 'menu_unavailable'
         elif not _post(target.hwnd, 0x0010, 0, 0):  # WM_CLOSE lets the app prompt, cancel or hide.

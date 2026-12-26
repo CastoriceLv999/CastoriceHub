@@ -1,11 +1,11 @@
 <template>
   <section class="md-panel" :aria-busy="busy" aria-labelledby="md-link-heading">
     <div class="heading">
-      <h3 id="md-link-heading">Castorice MD 接入</h3>
+      <h3 id="md-link-heading">Castorice Studio 接入</h3>
       <span v-if="info" class="badge" :class="{ on: info.enabled }">{{ info.enabled ? '已启用' : '未启用' }}</span>
       <button type="button" :disabled="busy" @click="load">刷新</button>
     </div>
-    <p>允许同一台电脑上的 MD 调用 Agent。使用时请保持 Castorice 运行。两边共用“模型与功能”中已保存的 Agent 模型和费用上限。</p>
+    <p>允许同一台电脑上的 Studio 调用 Agent。使用时请保持 Castorice 运行。两边共用“模型与功能”中已保存的 Agent 模型和费用上限。</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <fieldset v-if="info" :disabled="busy">
@@ -22,7 +22,7 @@
         <p v-else-if="info.route.execution?.mode === 'local'">纯端 · 本机推理，已授权的公开搜索与网页读取每次需确认。</p>
         <p v-else-if="info.route.execution">云端＋本地 · {{ info.route.execution.review ? '复核需逐次确认，模型为 ' + info.route.execution.review.model : '未配置云端复核凭据' }}。联网工具可能产生费用。</p>
         <p v-if="!info.route.configured" class="warning">此模型还没有可用的凭据，请先在“连接与 API”中配置。</p>
-        <p>MD 会把提问、所选摘录和历史发给当前模型。云端模型和联网工具可能将内容发送至云端并产生费用。问题、回答、来源标题和操作记录会保存在本机。</p>
+        <p>Studio 会把提问、所选摘录和历史发给当前模型。云端模型和联网工具可能将内容发送至云端并产生费用。问题、回答、来源标题和操作记录会保存在本机。</p>
         <div class="actions">
           <button type="button" class="primary" @click="save('pair')">{{ info.enabled ? '更换密钥' : '启用并生成密钥' }}</button>
           <button v-if="info.enabled" type="button" class="danger" @click="save('disable')">停用并撤销密钥</button>
@@ -36,17 +36,17 @@
             <button type="button" @click="reveal = !reveal">{{ reveal ? '隐藏' : '显示' }}</button>
             <button type="button" @click="forget">已保存，收起</button>
           </div>
-          <p>请粘贴到 MD 的外部 Agent 设置中。任何持有此密钥的本机程序都能调用已授权工具并提交审批决定，请勿分享。</p>
+          <p>请粘贴到 Studio 的外部 Agent 设置中。任何持有此密钥的本机程序都能调用已授权工具并提交审批决定，请勿分享。</p>
         </div>
         <details>
           <summary>兼容聊天接口</summary>
           <p>在自定义 Chat Completions 中使用同一个接入密钥。仅支持文本，无法显示审批卡片。正式接入请选择外部 Agent 模式。</p>
           <div class="line"><code>{{ endpoint }}</code><button type="button" @click="copy(endpoint)">复制基础地址</button></div>
-          <p><code>castorice-chat</code> 只对话。纯端使用联网工具需通过支持审批的 MD 接口，兼容对话接口不提供此审批。</p>
+          <p><code>castorice-chat</code> 只对话。纯端使用联网工具需通过支持审批的 Studio 接口，兼容对话接口不提供此审批。</p>
         </details>
       </div>
-      <h4>允许 MD 使用的工具</h4>
-      <p>默认仅对话。MD 每次只能请求已勾选的工具。纯端可直连 B 站、Bing 和公开网页。云端＋本地的常规联网和生成服务使用百炼。文件工具可读取已授权的文件夹，其他文件夹由 MD 弹出审批。</p>
+      <h4>允许 Studio 使用的工具</h4>
+      <p>默认仅对话。Studio 每次只能请求已勾选的工具。纯端可直连 B 站、Bing 和公开网页。云端＋本地的常规联网和生成服务使用百炼。文件工具可读取已授权的文件夹，其他文件夹由 Studio 弹出审批。</p>
       <div class="tools">
         <label v-for="tool in info.catalog" :key="tool.name" :class="{ chosen: selected.includes(tool.name) }">
           <input type="checkbox" :checked="selected.includes(tool.name)" :disabled="unavailable(tool) && !selected.includes(tool.name)"
@@ -78,7 +78,7 @@
       </template>
       <div v-if="info.enabled" class="actions">
         <button type="button" class="primary" :disabled="!dirty" @click="save('tools')">保存工具权限</button>
-        <span>变更会停止正在执行的 MD 请求，已提交的云端任务可能继续计费。</span>
+        <span>变更会停止正在执行的 Studio 请求，已提交的云端任务可能继续计费。</span>
       </div>
       <h4>最近调用</h4>
       <p v-if="!info.recent.length">暂无调用。点击刷新可更新记录。</p>
@@ -134,7 +134,7 @@ function load() {
 }
 function save(mode) {
   if (info.value.enabled && mode !== 'tools' &&
-      !confirm('旧密钥将立即失效，正在执行的 MD 请求会停止。已提交的云端任务可能继续计费。确定继续？')) return
+      !confirm('旧密钥将立即失效，正在执行的 Studio 请求会停止。已提交的云端任务可能继续计费。确定继续？')) return
   return update(async () => {
     const pair = mode === 'pair' ? await createPairing() : null
     const body = { revision: info.value.revision, enabled: mode !== 'disable',

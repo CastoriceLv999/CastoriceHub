@@ -627,7 +627,7 @@ def agent_router(
     @router.post('')
     async def start_turn(req: TurnRequest) -> StreamingResponse:
         if (req.conversation_id or '').startswith('md_'):
-            raise HTTPException(403, '请使用 MD 接口继续此会话')
+            raise HTTPException(403, '请使用 Studio 接口继续此会话')
         turn, prompt, files, model = await prepare(req)
         record = _safely(lambda: log.start_turn(conversation_id=turn.conversation_id, message_id=turn.message_id,
                                                 prompt=prompt, files=files, model=model)) if log else None
@@ -710,7 +710,7 @@ def agent_router(
     if enable_md_routes:
         from .md_bridge import md_router
         if log is None:
-            raise ValueError('MD requires persistent receipts')
+            raise ValueError('Studio requires persistent receipts')
         root = APIRouter()
         root.include_router(router)
         root.include_router(md_router(lambda module: scheduler.resolve(module, paired=True), log, center, prepare,

@@ -1,4 +1,4 @@
-"""The actual desktop proxy, FastAPI middleware and MD route on ephemeral loopback ports."""
+"""The actual desktop proxy, FastAPI middleware and Studio route on ephemeral loopback ports."""
 import contextlib
 import hashlib
 import os

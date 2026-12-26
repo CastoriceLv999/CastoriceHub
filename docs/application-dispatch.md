@@ -6,7 +6,7 @@ Use [local pairing](local-pairing.md) and keep the old manual connection availab
 
 The implementation uses the existing turn engine. It follows the approach of [Pydantic AI toolset filtering](https://github.com/pydantic/pydantic-ai/blob/main/docs/toolsets.md#filtering-tools) and separates installation from execution as in [Docker MCP Gateway](https://github.com/docker/mcp-gateway/blob/main/docs/feature-specs/dynamic_servers.md). It adds no gateway process.
 
-## MD integration checklist
+## Studio integration checklist
 
 For worker identities, optional GIFs, dependencies, live observers and history
 recovery, see [team protocol v1](team-protocol.md). Subscribe to the original
@@ -14,7 +14,7 @@ request without creating an additional turn.
 
 1. Request the exact tool names through `POST /api/v1/host/pairings/start`. A short code grants conversation access and only the permissions the user selects. The owner can change them later in **应用设置 → 应用接入**. A reconnect never adds permissions.
 2. Verify the saved hub and fetch `GET /api/v1/host/capabilities` with the application bearer. Check `dispatch.version == 1` before using these features. If absent, keep the original explicit protocol. Manual keys and Chat Completions retain their previous scope.
-3. Generate a unique request ID, pin the returned `route_id`, and send one POST to `/api/v1/host/turns`. Disable MD's own tool loop for this action. Select the smallest suitable list of tools. An explicit empty list always excludes Hub tools. Omitting the list in auto mode can use the owner-approved common defaults on Hub 1.5 and newer. See [common permissions](common-permissions.md) for the exact conditions.
+3. Generate a unique request ID, pin the returned `route_id`, and send one POST to `/api/v1/host/turns`. Disable Studio's own tool loop for this action. Select the smallest suitable list of tools. An explicit empty list always excludes Hub tools. Omitting the list in auto mode can use the owner-approved common defaults on Hub 1.5 and newer. See [common permissions](common-permissions.md) for the exact conditions.
 4. Render SSE until `message.end`. For `step.progress` with `review_at: "hub"`, show the localized `detail` and tell the user to open **Castorice Agent → 应用接入**. When minimized to the tray, open the hub window first. Keep the stream open. Each decision can take up to ten minutes. Do not POST approval on the user's behalf.
 5. Handle ordinary `approval.required` and `host.call` through the existing protocol. If a client provides a visible negotiated `browser.open`, it takes precedence over `open_url`. A hidden browser cannot receive visible navigation. Omit `open_url` when the user wants only embedded navigation. A host binding bypasses automatic MCP selection. Send standalone code, app exit and explicit MCP operations without that binding.
 6. On disconnect query `GET /api/v1/host/turns/{request_id}`. Do not execute again. To stop, POST to the request's `/cancel` endpoint. Cancellation cannot undo completed effects. A 401 requires checking the pairing, 403 means unavailable permissions or a hub-only decision, 409 requires checking the error code and existing request or refreshing capabilities. Resolve invalid input before starting another turn.

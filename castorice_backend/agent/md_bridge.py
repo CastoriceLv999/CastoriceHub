@@ -1,4 +1,4 @@
-"""Loopback transport for independent applications and the legacy shared MD link."""
+"""Loopback transport for independent applications and the legacy shared Studio link."""
 from __future__ import annotations
 
 import asyncio
@@ -168,7 +168,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             return paired
         state = link()
         if not state['verifier']:
-            raise HTTPException(403, '请先在 Castorice 设置中启用 MD 接入')
+            raise HTTPException(403, '请先在 Castorice 设置中启用 Studio 接入')
         if (len(request.headers.getlist('authorization')) != 1 or not auth.startswith('Bearer ')
                 or not hmac.compare_digest(hashlib.sha256(auth[7:].encode()).hexdigest(), state['verifier'])):
             raise HTTPException(401, '接入密钥无效或已更换', headers={'WWW-Authenticate': 'Bearer'})
@@ -857,7 +857,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                     if policy.client_id == 'castorice-md' and event.tool in ('web_search', 'web_extract'):
                         job.web_approvals.add(event.approval_id)
                 if event.type == 'approval.required' and event.choices and 'session' in event.choices:
-                    # MD cannot grant persistent access to a folder in the parent application.
+                    # Studio cannot grant persistent access to a folder in the parent application.
                     event = event.model_copy(update={'choices': ['session']})
                 elif event.type == 'approval.required' and event.choices == ['once']:
                     # Paired v1 clients show "Allow once" for a plain approval (no scope).

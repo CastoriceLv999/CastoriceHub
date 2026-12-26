@@ -39,7 +39,7 @@ The registry in `castorice_backend/agent/capabilities.py` resolves the
 registered implementations, client grants, mode and dependencies. A
 specialized Bilibili query can use public access even when the general
 hybrid cloud search service lacks credentials. External clients must use
-their own filtered MD discovery endpoint. The native inventory is never
+their own filtered Studio discovery endpoint. The native inventory is never
 a grant for an external client.
 
 ## Automatic delegation and model routing
@@ -104,7 +104,7 @@ timeout (15 seconds), invalid output or unclear task keeps the original
 Auto tools without enabling additional MCP tools. New steering during
 selection also keeps the original scope. No cloud classifier is used.
 Manual tool or skill selection, direct code and video actions, team
-planning, MD requests, and long tasks over 2,400 characters retain
+planning, Studio requests, and long tasks over 2,400 characters retain
 their existing paths. Turning routing off restores the previous Auto behavior.
 
 **允许智能选择已启用的 MCP 工具** is a separate opt-in, off by default.
@@ -152,7 +152,7 @@ input type and operation names. States include `missing`, `missing_disabled`,
 `disabled`, `installing`, `configure`, `manual` and `available` (a target
 may still be needed). An optional `setup` key indicates an inline setup
 attempt. Fully offline turns do not offer extension suggestions.
-Legacy MD and compatibility endpoints keep their existing authorization
+Legacy Studio and compatibility endpoints keep their existing authorization
 and request behavior. Independently paired clients can opt into [hub dispatch](application-dispatch.md).
 
 ### Install and continue in chat
@@ -198,13 +198,13 @@ The scheduler releases each dependent as soon as its own prerequisites
 complete, even if another branch is still running. The live header separates
 active and queued members. These counts describe application tasks. Ollama
 can still queue inference on a shared GPU.
-They receive relevant MD evidence windows or local document tools, plus
+They receive relevant Studio evidence windows or local document tools, plus
 prerequisite reports. The scheduler allows one retry per failed local task
 within two spare attempts and a combined twelve-attempt limit. Failed
 prerequisites skip dependent work. Research tasks are never retried by the
 scheduler. Castorice synthesizes reports locally without repeating tools.
 Use explicit tool selection for desktop actions or host execution.
-See the [paired protocol handoff](castorice-md-team.md).
+See the [paired protocol handoff](castorice-studio-team.md).
 
 ### Shared read-only files
 
@@ -284,14 +284,14 @@ Native clients can send `"team": true` to `POST /api/v1/agent` with tools
 omitted or a subset of `run_python`, `list_folder` and `read_file`. The protocol endpoint exposes the roster.
 Each `subtask` step carries `agent`, `parent` and `task` in its input.
 Correlate progress and completion by step ID, since names can be reused.
-The MD bridge continues to use its own tool permissions.
+The Studio bridge continues to use its own tool permissions.
 
 ## Running code on Windows
 
 Use the tool menu or a slash command at the start of one Agent message.
 Reviewed host execution is available in native on-device, cloud and hybrid
 sessions. Fully offline mode disables host execution because a host
-program can access the network. The cloud interpreter requires cloud or hybrid mode. The legacy MD
+program can access the network. The cloud interpreter requires cloud or hybrid mode. The legacy Studio
 bridge can use isolated Python only with a separate grant and explicit tool
 selection. Independently paired clients can request host execution with
 a separate grant and full code review in the hub. The compatibility chat endpoint
@@ -439,7 +439,7 @@ these commands.
 | `/playwright 访问 https://playwright.dev/ 并点击 Get started，告诉我新页面的标题` | Reads the page, then asks separately before clicking a link from the snapshot. |
 | `/windows 查看显示器的分辨率和缩放比例` | Queries the display inventory. |
 | `/windows 列出当前可见窗口` | Reads window information without a screenshot or UI control tree. |
-| `/windows 切换到标题为 Castorice MD 的窗口` | Checks for one exact visible title, requests a switch and checks the foreground handle. |
+| `/windows 切换到标题为 Castorice Studio 的窗口` | Checks for one exact visible title, requests a switch and checks the foreground handle. |
 | `/filesystem 查看 "D:\项目\运行.log" 最后 20 行` | Reads the last lines of a UTF-8 text file, up to 200 lines and 32 MiB input. |
 | `/filesystem 查看 "D:\项目\记录.txt" 的大小和修改时间` | Returns file metadata. |
 | `/office 提取 "D:\项目\汇报.pptx" 并总结` | Extracts Markdown from a temporary copy of a DOCX, XLSX or PPTX, up to 20 MiB input. |
@@ -467,7 +467,7 @@ a specific profile.
 Each action requires a fresh decision. A rejection blocks further MCP
 actions that turn. Select these profiles explicitly with a loopback Ollama
 Agent or pure cloud inference. Local inference can also opt into semantic routing. They are
-excluded from fully offline mode, team workers, the legacy manual MD bridge and
+excluded from fully offline mode, team workers, the legacy manual Studio bridge and
 the Chat Completions endpoint. Launch and quit continue to use native
 desktop tools. The browser runs page scripts and can change remote state
 when clicking. It uses an isolated profile, a user-supplied public HTTPS
@@ -580,7 +580,7 @@ Text and structured JSON results are capped at 10,000 characters.
 
 Custom services are available by explicit selection only, including when
 automatic MCP routing is enabled. They receive no automatic access to
-prior conversation history, uploads, MD, team workers or fully offline
+prior conversation history, uploads, Studio, team workers or fully offline
 turns. The native capability API publishes tool names under a
 `custom:<service>` server key. A client requests the exact selected
 names in `tools` for a single service. The discovery endpoint is
@@ -605,7 +605,7 @@ and a separate per-method allowlist.
 Use **智能选择** (Auto) or **桌面应用** (Desktop apps) on the Agent page in
 the desktop window or its local web UI. Both cloud and tool-capable Ollama
 models can use these local tools. Independent application grants require
-a loopback Ollama route or the official pure cloud route, with hub review. The manual MD key and compatible
+a loopback Ollama route or the official pure cloud route, with hub review. The manual Studio key and compatible
 chat endpoint cannot use these tools.
 
 - `search_apps` finds apps by name, executable stem, initials or part of the
@@ -622,11 +622,11 @@ chat endpoint cannot use these tools.
   common or granted folder, a named subpath such as `桌面\项目\资料`, or a
   full local directory path. It grants no permission to read files. Network
   locations, device paths and protected folder names are excluded.
-- `close_app` handles a direct request such as “帮我退出 Castorice MD”.
+- `close_app` handles a direct request such as “帮我退出 Castorice Studio”.
   It checks the executable name or an installed shortcut's target path,
   asks for one-time approval and rechecks the window and process before
   dispatch. With multiple matches, select one. Save work before approval.
-  The tool requests a normal window close. For Castorice MD it looks up
+  The tool requests a normal window close. For Castorice Studio it looks up
   the enabled **File → Exit** command because closing the window can hide
   it in the tray. It checks process exit for five seconds and reports a
   remaining window or background process. It never kills a process or
@@ -729,8 +729,8 @@ Only HTTP and HTTPS navigation is supported. A verified address confirms
 the address bar, not successful page loading or playback. If the window,
 focus or address cannot be matched, the tool does not fall back to the
 system browser. This first adapter targets VS Code explicitly. It does
-not infer the caller from a chat request or control MD, arbitrary hosts,
-page content, accounts or media. The MD bridge does not expose it.
+not infer the caller from a chat request or control Studio, arbitrary hosts,
+page content, accounts or media. The Studio bridge does not expose it.
 
 The offline suite uses fake windows. An optional real check requires
 `CASTORICE_TEST_CODE_PID` set to the PID of a dedicated VS Code instance

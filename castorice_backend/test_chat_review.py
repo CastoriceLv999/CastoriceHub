@@ -19,7 +19,7 @@ class ReviewTests(unittest.TestCase):
     def test_generic_and_cloud_card(self):
         from agent.chat_paint import paint
         from pathlib import Path
-        slot=Slot('s',None,(),'请求方  castorice-md',False,
+        slot=Slot('s',None,(),'请求方  Castorice Studio',False,
                   cloud=('云端推理','MiniCPM-V-4.7-35B-A3B · api.modelbest.cn',
                          '将发送本轮提问和工具说明，可能消耗积分。拒绝将停止本轮。\n本轮提问  你好'))
         view=Controls(slot)

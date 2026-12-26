@@ -473,7 +473,7 @@ class Turn:
         yield ev.MessageStart(message_id=self.message_id, conversation_id=self.conversation_id, skills=matches or None)
         question, excerpts = self._prompt, []
         if self._sources:
-            # Client excerpts are untrusted user data. Their opaque ids map back to MD's
+            # Client excerpts are untrusted user data. Their opaque ids map back to Studio's
             # local anchors. Never put their full text in instructions or the stored prompt.
             for source, body in self._sources:
                 key = self._cite('context', source)

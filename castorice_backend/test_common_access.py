@@ -6,7 +6,7 @@ class IntentTests(unittest.TestCase):
     def test_launch_name(self):
         for q,name in [('请帮我启动微信','微信'), ('帮我打开桌面的云原神','云原神'),
                        ('帮我打开一下我的桌面上的云·原神','云·原神'),('打开 VS Code','VS Code'),
-                       ('打开桌面上的“云·原神”','云·原神'),('打开 Castorice MD','Castorice MD')]:
+                       ('打开桌面上的“云·原神”','云·原神'),('打开 Castorice Studio','Castorice Studio')]:
             with self.subTest(q=q):
                 self.assertEqual(common.intent(q),common.Intent(('launch_app',),name))
 

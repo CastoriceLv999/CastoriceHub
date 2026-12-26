@@ -33,7 +33,7 @@ func ExampleStore_Install() {
 func ExampleClient_Start() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	link, err := hub.Load("C:/example/md/hub.dpapi", hub.Desktop, "castorice-md")
+	link, err := hub.Load("C:/example/studio/hub.dpapi", hub.Desktop, "castorice-md")
 	if err != nil {
 		return
 	}

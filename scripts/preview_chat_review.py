@@ -99,7 +99,7 @@ class Demo:
         apps = [self.target]
         if multi:
             apps.append(('计算器', 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App'))
-        self.slot = Slot('preview', self, apps, '请求方  Castorice MD   ·   配对 demo0001', True)
+        self.slot = Slot('preview', self, apps, '请求方  Castorice Studio   ·   配对 demo0001', True)
         self.surface = Surface(self.slot)
 
         def run():

@@ -11,7 +11,7 @@
     <h4 v-if="reviews.length">待确认操作 · {{ reviews.length }}</h4>
     <ApprovalGroup>
       <article v-for="r in reviews" :key="r.approval_id" class="module-card">
-        <header><strong>{{ r.client_id }} · {{ r.pairing_id.slice(0, 8) }}</strong>
+        <header><strong>{{ clientLabel(r.client_id) }} · {{ r.pairing_id.slice(0, 8) }}</strong>
           <span>{{ r.tool === 'cloud_inference' ? '确认本轮云端推理' : r.tool === 'cloud_export' ? '确认向云端发送结果' : catalog.find(t => t.name === r.tool)?.title || r.tool }}</span></header>
         <p>请求 {{ r.request_id }} · {{ r.tool }}</p>
         <p v-if="r.tool === 'run_host_code'" class="warning">代码将在本机以当前用户权限运行，可读写文件和访问网络。请检查全部代码。</p>
@@ -30,7 +30,7 @@
     <h4 v-if="suggestions.length">待处理权限提示</h4>
     <ApprovalGroup>
       <article v-for="s in suggestions" :key="'access-' + s.app.pairing_id" class="module-card">
-        <strong>{{ s.app.client_id }} · {{ s.app.pairing_id.slice(0,8) }}</strong>
+        <strong>{{ clientLabel(s.app.client_id) }} · {{ s.app.pairing_id.slice(0,8) }}</strong>
         <p>上次请求缺少{{ s.names }}。本轮未执行，授权后请重新发送。</p>
         <p v-if="!s.ready" class="warning">当前模式无法授权全部所需工具，请检查模型或离线设置。</p>
         <div class="actions">
@@ -43,7 +43,7 @@
     <p v-if="!state.pending.length">等待连接请求，无需手动复制密钥。</p>
     <ApprovalGroup>
       <article v-for="p in state.pending" :key="p.pairing_id" class="module-card">
-        <header><strong>{{ p.client_id }}</strong><span>剩余 {{ p.expires_in }} 秒</span></header>
+        <header><strong>{{ clientLabel(p.client_id) }}</strong><span>剩余 {{ p.expires_in }} 秒</span></header>
         <output>{{ p.code.slice(0, 3) }} {{ p.code.slice(3) }}</output>
         <p>允许使用中枢模型进行对话。调用可能产生模型费用。按需勾选额外权限，具体操作仍受审批策略限制。</p>
         <AccessPresets :catalog="available(p)" :profiles="profiles" :selected="chosen(p)" :busy="busy" pending
@@ -66,7 +66,7 @@
     <h4>已配对应用 · {{ state.clients.length }}</h4>
     <article v-for="p in state.clients" :key="p.pairing_id" class="module-card">
       <small v-if="p.instances">已连接 · {{ p.instances }} 个应用实例正在保持中枢运行</small>
-      <header><strong>{{ p.client_id }}</strong><span>{{ summary(p) }}</span></header>
+      <header><strong>{{ clientLabel(p.client_id) }}</strong><span>{{ summary(p) }}</span></header>
       <p>{{ new Date(p.created_at * 1000).toLocaleString() }} 配对 · {{ p.pairing_id.slice(0, 8) }}</p>
       <p v-if="p.last_request">最近调用 {{ new Date(p.last_request * 1000).toLocaleString() }} · 累计 {{ p.requests }} 次</p>
       <div v-for="item in launches.filter(x => x.pairing_id === p.pairing_id)" :key="item.id" class="launch-rule">
@@ -98,7 +98,7 @@
 import ApprovalGroup from './ApprovalGroup.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { settingsRequest } from '../composables/useApplicationSettings.js'
-import { toggleTool } from '../utils/mdLink.js'
+import { clientLabel, toggleTool } from '../utils/mdLink.js'
 import AccessPresets from './AccessPresets.vue'
 import { addPermissions, commonNames, commonPolicy, grantable } from '../utils/accessProfiles.js'
 
@@ -222,15 +222,15 @@ async function decide(r, approved) {
 }
 function review(p, approve) {
   return send(p, '/review', { code: p.code, approve, tools: approve ? chosen(p) : [] },
-    approve ? '已配对 · ' + p.client_id : '已拒绝配对')
+    approve ? '已配对 · ' + clientLabel(p.client_id) : '已拒绝配对')
 }
 function update(p) {
   const tools = chosen(p).filter(name => !stale(p).includes(name))
-  return send(p, '', { revision: p.revision, tools }, '已更新 · ' + p.client_id)
+  return send(p, '', { revision: p.revision, tools }, '已更新 · ' + clientLabel(p.client_id))
 }
 function revoke(p) {
-  if (confirm('撤销 ' + p.client_id + ' 的配对并停止它正在执行的请求？其他应用不受影响。')) {
-    return send(p, '/revoke', { revision: p.revision }, '已撤销 · ' + p.client_id)
+  if (confirm('撤销 ' + clientLabel(p.client_id) + ' 的配对并停止它正在执行的请求？其他应用不受影响。')) {
+    return send(p, '/revoke', { revision: p.revision }, '已撤销 · ' + clientLabel(p.client_id))
   }
 }
 onMounted(refresh)
