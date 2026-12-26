@@ -36,7 +36,7 @@ def paint(view, pixel_width, scale, theme, hover='', opacity=255, icon_for=None)
     width = pixel_width / scale if config else min(386 if review else 300, pixel_width / scale - (8 if review else 32))
     height = view.height
     dark = theme == 'dark'
-    # MD already blurs the wallpaper. Composite over that material instead
+    # Studio already blurs the wallpaper. Composite over that material instead
     # of sampling the desktop or asking the client for arbitrary colours.
     fg, muted = ('#FBFCFF', '#DFE9F6') if dark else ('#111C2C', '#283C54')
     soft = (64, 90, 124, 160) if dark else (174, 202, 230, 170)

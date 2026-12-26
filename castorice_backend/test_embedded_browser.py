@@ -45,7 +45,7 @@ class BrowserRoutingTests(unittest.IsolatedAsyncioTestCase):
                         '在 Visual Studio Code 里访问网站', 'Open https://example.org in VS Code'):
             with self.subTest(message=message):
                 self.assertEqual(_select_tools(self.registry, None, [], prompt=message), [self.code])
-        for message in ('用 MD 内置浏览器打开', '请在内置浏览器打开', 'open in the embedded browser'):
+        for message in ('用 Studio 内置浏览器打开', '请在内置浏览器打开', 'open in the embedded browser'):
             self.assertEqual(_select_tools(self.registry, None, [], prompt=message), [])
         self.assertEqual(_select_tools(self.registry, [], [], prompt='用 VS Code 打开网页'), [])
         self.assertEqual(_select_tools(self.registry, [self.code.name], [], prompt='打开网页'), [self.code])

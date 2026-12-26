@@ -266,7 +266,7 @@ def smooth(t):
 
 
 def glide(t):
-    # MD menu curve, with a longer acceleration and one soft return.
+    # Studio menu curve, with a longer acceleration and one soft return.
     if t < .62:
         u = t / .62
         return 1.12 * u * (.32 + u * (2.36 - 1.68 * u))

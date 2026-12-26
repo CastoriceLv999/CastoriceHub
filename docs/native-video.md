@@ -1,17 +1,17 @@
-# MD 接入 Hub 原生播放器
+# Studio 接入 Hub 原生播放器
 
 适用于 Hub 1.4.0 的宿主协议 v1。继续使用本机推理、独立配对、逐项授权、短期协商和原有 SSE 流。只在已有授权范围内声明功能。不要为播放安装第二套浏览器。
 
-## 旧版 MD 立即可用的路径
+## 旧版 Studio 立即可用的路径
 
-1. MD 保持窗口可见，在该轮协商 `browser.open`，并在本轮工具中授权 `web_search`。即使同时声明了 `browser.search`，明确的 B 站官方最新投稿仍由专用核验处理。
+1. Studio 保持窗口可见，在该轮协商 `browser.open`，并在本轮工具中授权 `web_search`。即使同时声明了 `browser.search`，明确的 B 站官方最新投稿仍由专用核验处理。
 2. 用户输入“帮我搜索并播放B站原神官方最新视频”。Hub 按账号检查认证信息、投稿列表、作者 UID、BV 号与发布时间。核验失败即停止。搜索结果排名不能证明投稿属于官方账号。
-3. 通过审批后，Hub 将本轮已核实的直链交给 MD。沿用 `internal/app/agent_hub_browser.go` 中的 `hostOpen`、`media.ParseVideo`、`openFilm`、`observeHostOpen`。旧协议的 `playing`、`paused` 和 `unknown` 均可继续使用。没有播放证据时只报告打开状态。
+3. 通过审批后，Hub 将本轮已核实的直链交给 Studio。沿用 `internal/app/agent_hub_browser.go` 中的 `hostOpen`、`media.ParseVideo`、`openFilm`、`observeHostOpen`。旧协议的 `playing`、`paused` 和 `unknown` 均可继续使用。没有播放证据时只报告打开状态。
 4. 启用中枢后，保持一轮只进入一次桥接。不要并行调用本地问答入口的 `startBiliVideo`。宿主操作失败、超时、拒绝或中断后，不再切到另一个播放器。用户只要求查询时不播放。
 
 ## 新增能力
 
-在 `GET /api/v1/host/capabilities` 检查 `host_protocol.operations`。依次检查操作是否存在、已授权、未被模式限制、当前可执行。首次配对或变更授权时用下表中的授权名。MD 如继续使用自己的 Go 桥接层，应同步更新 `internal/mdbridge/host.go` 的 offer 类型、`agent_hub_host.go` 的能力选择与调用处理，以及授权页面上的名称。
+在 `GET /api/v1/host/capabilities` 检查 `host_protocol.operations`。依次检查操作是否存在、已授权、未被模式限制、当前可执行。首次配对或变更授权时用下表中的授权名。Studio 如继续使用自己的 Go 桥接层，应同步更新 `internal/mdbridge/host.go` 的 offer 类型、`agent_hub_host.go` 的能力选择与调用处理，以及授权页面上的名称。
 
 | 协商能力 | 授权名 | claim 的 arguments | 输出 |
 |---|---|---|---|
@@ -23,7 +23,7 @@
 | `video.control` | `host_video_control` | `player_id`、`action`（play 或 pause） | 播放器回执 |
 | `video.fullscreen` | `host_video_fullscreen` | `player_id`、`enabled`（布尔值） | 播放器回执 |
 
-查找操作只解析信息。可复用 MD 的 `biliview.Resolve`、`media.ParseSeries` 等逻辑，查询端不得打开播放器。只有获得了真实认证、时间及最新投稿证据时才声明 `video.latest`。无法取得这些字段时，保留 Hub 的 `web_search` 核验。查找操作不需要声明前台播放器。
+查找操作只解析信息。可复用 Studio 的 `biliview.Resolve`、`media.ParseSeries` 等逻辑，查询端不得打开播放器。只有获得了真实认证、时间及最新投稿证据时才声明 `video.latest`。无法取得这些字段时，保留 Hub 的 `web_search` 核验。查找操作不需要声明前台播放器。
 
 在已有的 `POST /api/v1/host/negotiate` 请求内增加如下字段。这里展示增量，原有 request、route、instance、scope、revision、space、session 等字段继续传递。独立播放器和内置浏览器分别声明。
 
@@ -87,4 +87,4 @@ if err := client.Negotiate(ctx, &turn, host); err != nil {
 return client.RunHost(ctx, turn, host, observe)
 ```
 
-验收时分别测试旧版、仅原生、原生与浏览器同时可用、播放器隐藏、平台不支持、审批拒绝和超时。核对实际打开次数与媒体回执。自动化测试使用模拟宿主，真实 MD 仍需接入和现场验收。
+验收时分别测试旧版、仅原生、原生与浏览器同时可用、播放器隐藏、平台不支持、审批拒绝和超时。核对实际打开次数与媒体回执。自动化测试使用模拟宿主，真实 Studio 仍需接入和现场验收。

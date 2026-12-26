@@ -1,4 +1,4 @@
-"""Smoke-test a private hub instance. Optional MD test uses its actual Go bridge and local Ollama."""
+"""Smoke-test a private hub instance. Optional Studio test uses its actual Go bridge and local Ollama."""
 import argparse
 import concurrent.futures
 import hashlib
@@ -15,7 +15,7 @@ import tempfile
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
-MD_TEST = r'''
+STUDIO_TEST = r'''
 package mdbridge
 
 import (
@@ -53,7 +53,7 @@ func TestHub(t *testing.T) {
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path)
-    parser.add_argument('--md', type=Path, help='Optional path to Castorice MD source. Runs a local model.')
+    parser.add_argument('--studio', '--md', dest='studio', type=Path, help='Optional path to Castorice Studio source. Runs a local model.')
     parser.add_argument('--go', default='go')
     args = parser.parse_args()
     cli = [str(args.exe.resolve())] if args.exe else [sys.executable, str(ROOT / 'desktop/hub_entry.py')]
@@ -91,17 +91,17 @@ def run():
                 assert before['instance'] != get('/api/hub/status')['instance']
                 assert identity == get('/api/v1/host/discovery')
                 print('Concurrent start, web UI, discovery, restart and identity OK', flush=True)
-                if args.md:
+                if args.studio:
                     token = secrets.token_hex(32)
                     http.put('/api/settings/md', headers={'X-Castorice-Settings':'1', 'Origin':origin},
                              json=dict(enabled=True, revision=0, tools=[],
                                        verifier=hashlib.sha256(token.encode()).hexdigest())).raise_for_status()
                     work = Path(tmp, 'mdbridge')
                     work.mkdir()
-                    for file in (args.md / 'internal' / 'mdbridge').glob('*.go'):
+                    for file in (args.studio / 'internal' / 'mdbridge').glob('*.go'):
                         if not file.name.endswith('_test.go'):
                             shutil.copyfile(file, work / file.name)
-                    (work / 'hub_test.go').write_text(MD_TEST, 'utf-8')
+                    (work / 'hub_test.go').write_text(STUDIO_TEST, 'utf-8')
                     subprocess.run([args.go, 'test', '-run', '^TestHub$', '-count=1', '-v'], cwd=work,
                                    env=dict(env, GO111MODULE='off', GOTOOLCHAIN='local', GOPROXY='off',
                                             TEST_ROOT=origin + '/api/v1/md', TEST_BEARER=token),

@@ -4,7 +4,7 @@
 
 [![Windows checks](https://github.com/CastoriceLv999/CastoriceHub/actions/workflows/ci.yml/badge.svg)](https://github.com/CastoriceLv999/CastoriceHub/actions/workflows/ci.yml)
 
-Castorice Hub 是运行在 Windows x64 上的本机 Agent 服务，让多个桌面应用共用同一套模型和工具。它提供本机网页界面，最多调度六个工作单元，并为 Castorice MD 等应用提供需要配对的本机接口。
+Castorice Hub 是运行在 Windows x64 上的本机 Agent 服务，让多个桌面应用共用同一套模型和工具。它提供本机网页界面，最多调度六个工作单元，并为 Castorice Studio 等应用提供需要配对的本机接口。
 
 | 部分 | 作用 |
 | --- | --- |
@@ -18,7 +18,7 @@ Castorice Hub 是运行在 Windows x64 上的本机 Agent 服务，让多个桌�
 Windows x64 预览版在[发布页](https://github.com/CastoriceLv999/CastoriceHub/releases/tag/hub-preview)，请选择版本号最大的文件。
 
 - **Lite** 的团队成员显示首字母，**Full** 带有七个动态头像，两者功能相同。
-- Castorice MD 用户可以在「设置 → Agent 中枢」中安装，软件会验证发布签名。
+- Castorice Studio 用户可以在「设置 → Agent 中枢」中安装，软件会验证发布签名。
 - 单独使用时，解压整个 ZIP 后运行 `.\CastoriceHub.exe open`。程序没有 Windows 代码签名，系统可能弹出提醒。
 
 启动、停止、升级和模型设置见[独立运行指南（英文）](docs/standalone-hub.md)。
@@ -52,12 +52,12 @@ Pop-Location
 
 ## 接入与安全
 
-- 接入 Castorice MD：[接入说明](docs/castorice-md.md)、[应用配对](docs/local-pairing.md)、[模型与 API 共享配置](docs/shared-models.md)
+- 接入 Castorice Studio：[接入说明](docs/castorice-studio.md)、[应用配对](docs/local-pairing.md)、[模型与 API 共享配置](docs/shared-models.md)
 - 其他文档见[英文 README](README.md#integration-and-maintenance)。
 
 服务只应监听本机地址。管理界面信任当前 Windows 用户，处理敏感工作时建议使用单独的 Windows 账户。批准前请核对云端服务、文件范围和要执行的代码。不要提交密钥、日志、私钥或本地文档。
 
-源码与 [Castorice AI](https://github.com/CastoriceLv999/CastoriceAI) 分开维护。Castorice MD 的安装包在 [CastoriceMD-Releases](https://github.com/CastoriceLv999/CastoriceMD-Releases)。
+源码与 [Castorice AI](https://github.com/CastoriceLv999/CastoriceAI) 分开维护。Castorice Studio 的安装包在 [Castorice Studio 发布仓库](https://github.com/CastoriceLv999/CastoriceStudio-Releases)。
 
 ## 许可证
 

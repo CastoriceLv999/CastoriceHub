@@ -1,4 +1,4 @@
-"""Text-only Chat Completions facade. MD's external Agent mode uses the richer turns API."""
+"""Text-only Chat Completions facade. Studio's external Agent mode uses the richer turns API."""
 from __future__ import annotations
 
 import json

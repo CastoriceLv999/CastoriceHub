@@ -1,7 +1,7 @@
-# Castorice MD integration with automatic delegation
+# Castorice Studio integration with automatic delegation
 
-**Agent backend implemented. MD client handoff.** Use the paired v1 transport
-in [castorice-md.md](castorice-md.md). The contract below supersedes earlier
+**Agent backend implemented. Studio client handoff.** Use the paired v1 transport
+in [castorice-studio.md](castorice-studio.md). The contract below supersedes earlier
 proposals for a client-controlled team mode.
 
 ## One external turn
@@ -11,7 +11,7 @@ One confirmed question starts one `POST /turns`. Keep the current request
 schema, user text including line breaks, stable local anchors and the request
 ID persisted before sending. Do not add a mode, a `team` field, a worker
 count, a task list or a `/team` shortcut. Extra request fields are rejected.
-MD must never start its own model, schedule Ollama, execute a streamed tool,
+Studio must never start its own model, schedule Ollama, execute a streamed tool,
 assign a name or produce a second summary for the same turn.
 
 Keep built-in mode and specialist actions independent. Use the existing
@@ -26,7 +26,7 @@ First check whether `execution.strategy` is `adaptive`. In that case follow
 [adaptive routing](adaptive-routing.md#application-integration). The original
 hybrid review policy described below applies when that marker is absent.
 
-The MD bridge receives a filtered view of the Agent capability registry.
+The Studio bridge receives a filtered view of the Agent capability registry.
 Only paired tools allowed on the current route appear in `tools` and
 `tool_info`. The optional `state`, `implementation` and `confirmation`
 fields in each tool record describe availability and review requirements.
@@ -53,7 +53,7 @@ model. Possible values for `execution` follow.
 ```
 
 In hybrid mode `review` is null if no review key is available. The host is
-the configured destination, not a URL for MD to contact. Display this
+the configured destination, not a URL for Studio to contact. Display this
 information read-only during the existing privacy review. Only the Agent
 settings select the policy. On older backends without this metadata keep
 the original route disclosure. A changed route requires a fresh review,
@@ -66,7 +66,7 @@ resubmission on 409.
   tools require confirmation for each outbound query or URL. The Agent uses
   Bing, Bilibili or the requested web host without a cloud inference call.
   The chat compatibility endpoint cannot present approvals, so it offers no
-  such tools on-device. Browser launches remain outside MD's tool grants.
+  such tools on-device. Browser launches remain outside Studio's tool grants.
   Offline mode disables all Agent network tools and cloud review. Refresh
   capabilities after a route change.
 - **Hybrid** keeps planning, worker inference and synthesis local. Authorized
@@ -83,10 +83,10 @@ resubmission on 409.
 - For a named local folder, request both `list_folder` and `read_file` when
   paired and selected. Preserve the user's location in the current question.
   A quoted absolute path to one file can use `read_file` alone. Do not expand
-  the directory in MD. The Agent resolves locations, obtains any needed
+  the directory in Studio. The Agent resolves locations, obtains any needed
   approvals and shares a bounded listing with local workers. A file step and
   a plain approval may precede the plan. Send `{"approved":true}` to approve
-  that location once. The grant expires with the parent turn. MD cannot save
+  that location once. The grant expires with the parent turn. Studio cannot save
   it permanently. A denial cancels the file task. Keep citation IDs on every
   worker card even when several workers share one citation.
 - Multiple assignments can be queued before a slot is available. A worker's
@@ -95,9 +95,9 @@ resubmission on 409.
   progress and completion events instead of counting all open cards. No
   change to the request schema is required.
 
-## MD implementation checklist
+## Studio implementation checklist
 
-All paths below are in the CastoriceMD Go repository.
+All paths below are in the CastoriceStudio Go repository.
 
 | File | Changes |
 | --- | --- |
@@ -133,10 +133,10 @@ For hubs advertising `team_protocol.version == 1`, use the [team catalog and obs
 For older builds use only allowlisted local portraits for Castorice, Hyacine, Cyrene,
 Denia, Denia·Dark, Robin and Evernight. Copies are in the Agent workspace
 at `castorice_vue/public/avatars/team/<name>.gif`, excluded from Git.
-Reuse MD's bounded animated thumbnail decoder, cache assets, animate visible
+Reuse Studio's bounded animated thumbnail decoder, cache assets, animate visible
 cards only and fall back to initials on missing or oversized images.
 A name from the wire must never become an arbitrary path or URL.
-Keep these portraits separate from MD's existing user avatar.
+Keep these portraits separate from Studio's existing user avatar.
 
 ## Example request and selected SSE data records
 
@@ -168,9 +168,9 @@ new unique request ID for each new user action. The exact plan and names vary.
 ## Recovery and acceptance
 
 - A short lookup and a complex review use identical request fields. Assert
-  one POST, zero MD model calls and one final answer. Exercise a multiline
+  one POST, zero Studio model calls and one final answer. Exercise a multiline
   request without interpreting line breaks as assignments.
-- Six active names are unique across web and paired MD turns. A later
+- Six active names are unique across web and paired Studio turns. A later
   assignment waits for an available member. More than six sequential jobs
   and reuse across retries are valid. A plan has at most 12 jobs and four
   dependency levels. Do not assume the number of visible steps equals the

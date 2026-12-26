@@ -9,6 +9,11 @@ export async function createPairing() {
   return { token, verifier: hex(new Uint8Array(hash)) }
 }
 
+// Preserve the registration ID on the wire, including existing pairings.
+export function clientLabel(id) {
+  return id === 'castorice-md' ? 'Castorice Studio' : id
+}
+
 export function mdEndpoint(port) {
   return 'http://127.0.0.1:' + (String(port) === '18573' ? '18573' : '8000') + '/api/v1'
 }

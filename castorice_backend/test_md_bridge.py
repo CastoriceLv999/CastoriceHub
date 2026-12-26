@@ -1,4 +1,4 @@
-"""External MD protocol over real loopback HTTP with fake model and media services."""
+"""External Studio protocol over real loopback HTTP with fake model and media services."""
 import contextlib
 import concurrent.futures
 import hashlib

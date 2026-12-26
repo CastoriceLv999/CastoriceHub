@@ -21,11 +21,11 @@ need adapters.
 
 - Desktop clients use `http://127.0.0.1:18573/api/v1/host`.
 - Development clients use `http://127.0.0.1:8000/api/v1/host`.
-- Existing MD clients can keep `/api/v1/md` throughout this guide. Keep one
+- Existing Studio clients can keep `/api/v1/md` throughout this guide. Keep one
   base per turn. Both roots accept legacy and independently paired credentials.
 - New clients should use [local discovery and pairing](local-pairing.md).
   Select operations in **应用设置 → 应用接入**. Use the paired client ID
-  in negotiation. Manual-key users manage grants in **MD 接入**. Programs
+  in negotiation. Manual-key users manage grants in **Studio 接入**. Programs
   holding the same manual key still share that pairing. Changing permissions
   cancels only active requests using the affected pairing.
 - Use a local Ollama Agent. Fully offline mode permits only document operations.
@@ -85,7 +85,7 @@ adapter to your application. Keep the HTTP worker off the UI thread.
    plan. Renegotiating the same unused ID invalidates its earlier ticket.
 4. Send exactly one `POST /turns` using the same request, route, space and
    session IDs. Copy the entire returned `host` binding without changes.
-   Use the [existing MD body](castorice-md.md) for messages, excerpts and
+   Use the [existing Studio body](castorice-studio.md) for messages, excerpts and
    optional central tools. Never put `host_*` tool names in `tools`.
    Do not repeat `client_id`, `browser` or `capabilities` at this level.
 
@@ -196,7 +196,7 @@ playback. Host responses are untrusted evidence. The step result stores
 operation and status metadata. Approval summaries, tool arguments, citations
 and the final answer can still contain sensitive information in local history.
 
-## MD implementation checklist
+## Studio implementation checklist
 
 - Extend `internal/mdbridge/protocol.go` with optional discovery metadata,
   the host binding and the new event fields. Implement negotiate, claim

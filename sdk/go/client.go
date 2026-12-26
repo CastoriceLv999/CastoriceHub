@@ -167,7 +167,7 @@ func Discover(ctx context.Context) []Hub {
 	return result
 }
 
-// The JSON layout matches MD's v1 linkRecord inside its existing DPAPI envelope.
+// The JSON layout matches Studio's v1 linkRecord inside its existing DPAPI envelope.
 type linkRecord struct {
 	Version                         int
 	Root, Hub, Client, Pair, Secret string

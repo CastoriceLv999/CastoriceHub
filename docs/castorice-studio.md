@@ -1,33 +1,33 @@
-# Castorice MD external Agent integration
+# Castorice Studio external Agent integration
 
 Independently paired applications can also use [hub tool dispatch v1](application-dispatch.md).
 Follow its approval and capability rules for desktop, host code and MCP operations.
 The legacy manual key retains the behavior below.
 
 For client-executed browser, document and music operations, see the
-[host negotiation and MD adapter guide](host-protocol.md). Omit the
+[host negotiation and Studio adapter guide](host-protocol.md). Omit the
 host binding to retain the original behavior described below.
 
 For the implemented automatic planning, on-device and hybrid policies,
-approval previews and worker cards, see the [MD handoff](castorice-md-team.md).
+approval previews and worker cards, see the [Studio handoff](castorice-studio-team.md).
 The same paired request schema applies. The execution policy controls which
 tools are available. Hybrid mode requests approval before each media job.
 
-**MD client task** — Add an optional external Agent mode for ordinary questions.
-Leave the built-in mode working. Make the choice before MD constructs its model
+**Studio client task** — Add an optional external Agent mode for ordinary questions.
+Leave the built-in mode working. Make the choice before Studio constructs its model
 provider, takes an Ollama slot, generates a summary or starts its tool loop.
-One click starts **one** Castorice turn. MD owns the editor, tool permissions
+One click starts **one** Castorice turn. Studio owns the editor, tool permissions
 on the document side, and the user interface. Castorice owns model routing,
 planning, tool execution, cost caps, approval state and the final response.
 
 ## Set up a connection
 
-New native clients can use the [automatic pairing handoff](local-pairing.md#md-integration-handoff)
+New native clients can use the [automatic pairing handoff](local-pairing.md#studio-integration-handoff)
 for independent, revocable grants. The following steps describe the
 legacy shared credential flow, which remains available.
 
 1. Run an updated Castorice Agent instance. In **应用设置 → 模型与功能** choose
-   and save the Agent model. In **应用设置 → MD 接入** choose tools, enable
+   and save the Agent model. In **应用设置 → Studio 接入** choose tools, enable
    pairing and copy the new credential. Pairing starts disabled. Only the
    verifier is retained by the server. A replacement key disconnects the old
    client and prevents it from retrieving earlier requests.
@@ -40,7 +40,7 @@ legacy shared credential flow, which remains available.
 | Desktop | `http://127.0.0.1:18573/api/v1/md` |
 | Development | `http://127.0.0.1:8000/api/v1/md` |
 
-3. In MD, add a separate credential field and store the credential with
+3. In Studio, add a separate credential field and store the credential with
    Windows DPAPI. Keep it out of conversation exports, cloud model settings,
    diagnostics and logs. Use a dedicated HTTP client with proxies and redirects
    disabled. Restrict the destination to loopback. Send
@@ -60,18 +60,18 @@ legacy shared credential flow, which remains available.
    changes. A changed route requires review instead of an automatic retry.
 
 Anyone with the pairing key on the same computer can start requests and
-submit decisions for this pairing. Only pair a trusted client. MD must show
+submit decisions for this pairing. Only pair a trusted client. Studio must show
 the user an approval card and wait for an explicit choice. The key is for
 this integration only. The application remains a single-user desktop app,
 with one backend worker. Keep all ports on loopback.
 
 ## Start exactly one external turn
 
-Suggested MD entry point is `internal/app/qa.go`, in `askWithSource`.
+Suggested Studio entry point is `internal/app/qa.go`, in `askWithSource`.
 Dispatch external ordinary questions **before** built-in provider validation,
 `agent.Agent.Run`, selection-to-tool conversion, retries or native Ollama
-scheduling. External mode should work without a separate MD model key. Use
-MD's existing UI thread dispatch to apply events to the originating tab,
+scheduling. External mode should work without a separate Studio model key. Use
+Studio's existing UI thread dispatch to apply events to the originating tab,
 space and turn. Preserve the built-in path for users who select it. Keep
 summary, translation, OCR, writing and other specialized workflows on their
 own explicit paths until they have separate integration tests. Do not run
@@ -112,10 +112,10 @@ Requests are limited to 2 MiB, 64,000 characters per message or excerpt and
 128,000 text characters in total. These are transport limits. Fit the actual
 model window separately. Send a snapshot of user-approved text, including
 unsaved text only when appropriate. Keep a local mapping from excerpt ID to
-space, document, revision, block, selection, line or page. Preserve MD's
+space, document, revision, block, selection, line or page. Preserve Studio's
 existing boundary for linked files. Do not attach a whole space, hidden
 prompts, a tool registry, uploaded file IDs, raw file paths, credentials or
-the user's entire memory. The API accepts text excerpts. MD can extract text
+the user's entire memory. The API accepts text excerpts. Studio can extract text
 from PDFs and other formats locally.
 
 The Agent records the question, answer, reasoning events, source IDs and
@@ -138,7 +138,7 @@ boundaries. Use the live event schema for exact field types.
 | `text.delta`, `reasoning.delta` | Append `text` to separate buffers. Keep reasoning out of history sent to the model. |
 | `step.start`, `step.progress`, `step.end` | Update by `step_id`. Show the tool, label, status, progress and summary. Never execute a step from this stream. |
 | `approval.required` | Show tool, arguments summary, estimated cost when present and exact choices. Keep reading SSE while a second HTTP request carries the user's decision. |
-| `citation` | Associate `[c1]` etc. with this turn's `id`. The document `file_id` of `md:ref1` resolves to MD's saved anchor for `ref1`. Verify the revision before jumping. Validate web URLs. |
+| `citation` | Associate `[c1]` etc. with this turn's `id`. The document `file_id` of `md:ref1` resolves to Studio's saved anchor for `ref1`. Verify the revision before jumping. Validate web URLs. |
 | `artifact` | Read `artifact_id`, `kind`, `uri`, `title`. Charts are base64 JSON data URIs. Resolve `/uploads/...` against the same server origin. Check type and size, never execute HTML or arbitrary URI schemes. |
 | `usage`, `error`, `message.end` | Show tokens, requests, cost/currency and errors. Terminal statuses are `completed`, `incomplete`, `cancelled`, `failed`. A closed stream alone does not mean success. |
 
@@ -147,21 +147,21 @@ space and chat for controls even if the user changes tabs.
 
 | Method and path | Behavior |
 | --- | --- |
-| `POST /turns/{request_id}/approvals/{approval_id}` | Decline with `{"approved":false}`. Plain approval uses `{"approved":true}`. Send `{"approved":true,"scope":"session"}` only when offered. MD cannot grant permanent folder access. |
+| `POST /turns/{request_id}/approvals/{approval_id}` | Decline with `{"approved":false}`. Plain approval uses `{"approved":true}`. Send `{"approved":true,"scope":"session"}` only when offered. Studio cannot grant permanent folder access. |
 | `POST /turns/{request_id}/steer` | Send `{"text":"Compare only 2026."}`. When `queued` is false offer a new turn without sending automatically. |
 | `POST /turns/{request_id}/cancel` | No body. Request cancellation and allow the stream to finish. On transport failure cancel the local request too. A submitted cloud video may continue and incur a charge. |
 | `GET /turns/{request_id}` | Get `request_id`, `message` and `tasks`. Inspect `message.status`, `content`, `steps`, `citations`, `artifacts`, `approvals`, `error` and cost fields. Video tasks can update later. Poll with backoff while pending. |
 
 Image and video generation in hybrid mode ask each time. File tools can read existing grants in
-Castorice settings if MD has been allowed to use those tools. Other eligible
-locations need session consent. The file tools cannot write. MD should
+Castorice settings if Studio has been allowed to use those tools. Other eligible
+locations need session consent. The file tools cannot write. Studio should
 preview proposed edits, recheck the document revision and ask the user
 before writing. Never treat an answer or tool result as write permission.
 
 ## Recovery and retries
 
 Persist the submitted request ID, local anchor map and state with each
-MD turn. After a lost response or reload, check GET before taking any other
+Studio turn. After a lost response or reload, check GET before taking any other
 action. Keep partial text locally until a terminal result arrives. Live
 deltas are not a resumable event log.
 
@@ -197,9 +197,9 @@ advertised functions and emits no tool calls. Streaming success ends in
 `finish_reason: "stop"` and `[DONE]`. This subset excludes Responses,
 images, approvals and step progress. Do not run it alongside a native turn.
 
-## MD acceptance checklist
+## Studio acceptance checklist
 
-- A fake server sees one POST for one click. Assert zero MD model calls,
+- A fake server sees one POST for one click. Assert zero Studio model calls,
   local Agent steps, summary requests or fallbacks.
 - Test double-clicks, timeouts and reload. Recover by ID. Check that
   repeated frames or late responses never create duplicate work.

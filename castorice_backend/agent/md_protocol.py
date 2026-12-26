@@ -1,4 +1,4 @@
-"""Wire format for Castorice MD. The caller supplies data, never tool definitions or a model URL."""
+"""Wire format for Castorice Studio. The caller supplies data, never tool definitions or a model URL."""
 from __future__ import annotations
 
 import hashlib
@@ -17,6 +17,11 @@ MAX_MESSAGES = 100
 Identifier = Annotated[str, Field(pattern=r'^[A-Za-z0-9_.-]{1,96}$')]
 RequestID = Annotated[str, Field(pattern=r'^[A-Za-z0-9_-]{16,96}$')]
 Digest = Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]
+
+
+def client_label(client_id: str) -> str:
+    """Display only. Authentication and tool policy use the exact paired ID."""
+    return "Castorice Studio" if client_id == "castorice-md" else client_id
 
 
 def digest(value: Any) -> str:

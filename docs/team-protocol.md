@@ -1,6 +1,6 @@
 # Castorice team protocol v1
 
-The hub owns worker assignment, the six active leases, names and GIF assets. An MD plugin can render the same team as the native Agent without launching another model or requiring its own image pack. This is a Castorice extension to [application dispatch](application-dispatch.md). It borrows agent identity and subscription ideas from [A2A](https://github.com/a2aproject/A2A/blob/main/specification/a2a.proto) and event-based UI synchronization from [AG-UI](https://github.com/ag-ui-protocol/ag-ui/blob/main/docs/concepts/events.mdx). It does not require either runtime.
+The hub owns worker assignment, the six active leases, names and GIF assets. A Studio plugin can render the same team as the native Agent without launching another model or requiring its own image pack. This is a Castorice extension to [application dispatch](application-dispatch.md). It borrows agent identity and subscription ideas from [A2A](https://github.com/a2aproject/A2A/blob/main/specification/a2a.proto) and event-based UI synchronization from [AG-UI](https://github.com/ag-ui-protocol/ag-ui/blob/main/docs/concepts/events.mdx). It does not require either runtime.
 
 ## Install and maintain portraits
 
@@ -15,7 +15,7 @@ Paths below are relative to the verified bearer root `/api/v1/host/` or the exis
 
 | Request | Result |
 | --- | --- |
-| `GET capabilities` | Look for `team_protocol.version == 1`. If absent, use the original [step events](castorice-md-team.md). |
+| `GET capabilities` | Look for `team_protocol.version == 1`. If absent, use the original [step events](castorice-studio-team.md). |
 | `GET team` | `version`, `revision`, `leader_id` and `cards[]`. Each card has `id`, canonical `name`, `display_name`, `role` and nullable `avatar`. |
 | `GET team/avatars/{id}.gif?v={sha256}` | Raw `image/gif` for one exact version. Metadata includes `bytes`, `media_type`, `sha256` and a relative `path`. |
 | `GET turns/{request_id}/team` | One snapshot of active or historical work. |
@@ -35,10 +35,10 @@ Send exactly one normal Agent turn. Start observers after `message.start`. An in
 - `team.end` gives the terminal parent status. An already finished request can produce a single terminal snapshot followed by EOF. Persist the latest opaque SSE ID only after applying its update. On reconnect send it as `Last-Event-ID`. The live projection retains 128 changes. Missing, stale or invalid cursors receive a full snapshot. After completion or restart the hub rebuilds from SQLite. Historical outputs obey the normal storage size limits.
 - A request is scoped by its pairing generation. Revocation or permission changes stop active delivery. The observer has no approval or execution endpoint. Use the original request controls only. HTTP 404 can mean a request belongs to another pairing. HTTP 410 means history was removed.
 
-## MD handoff
+## Studio handoff
 
 1. In `internal/mdbridge/protocol.go` add optional discovery fields and preserve the step input, output and actor IDs. Keep original step parsing for older hubs. Use JSON raw values for variable-shaped outputs.
 2. Add authenticated catalog, GIF, snapshot and optional observer GETs to `internal/mdbridge/client.go`. The [Python reference](../scripts/host_client.py) implements `team`, `avatar`, `team_snapshot` and `watch_team`. Do not block the primary SSE reader while fetching GIFs.
 3. In `internal/mdbridge/state.go` merge by request and step ID. Apply snapshots when reopening a conversation. Avoid appending both the observer events and original steps as duplicate work.
 4. In `internal/app/qa_bridge_view.go` and the avatar renderer, bind cards to catalog entries, show local/cloud labels, current work and dependencies, and expand results on demand. Keep editor writes, one-time confirmations and final answer rendering in their existing panels.
-5. Test no pack, changed aliases, repeated names across different steps, interleaved progress, revocation, restart and a dropped observer. The hub-side fixtures live in `castorice_backend/test_team_protocol.py`. The MD UI and plugin lifecycle still need implementation in the MD project.
+5. Test no pack, changed aliases, repeated names across different steps, interleaved progress, revocation, restart and a dropped observer. The hub-side fixtures live in `castorice_backend/test_team_protocol.py`. The Studio UI and plugin lifecycle still need implementation in the Studio project.

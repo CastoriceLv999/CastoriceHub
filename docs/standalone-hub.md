@@ -4,7 +4,7 @@ This build runs the same FastAPI application and Agent engine without Electron. 
 
 ## Start and stop
 
-MD and other software can also use the [managed service protocol](hub-service.md)
+Studio and other software can also use the [managed service protocol](hub-service.md)
 and [Windows Go SDK](../sdk/go/README.md) for signed installations, idle shutdown,
 connection leases and explicit rollback. The CLI instructions below are for manual use.
 
@@ -12,7 +12,7 @@ Download **one** Windows x64 ZIP. Choose **Full** to include the seven animated 
 
 Extract the entire archive into a fresh folder. Keep `CastoriceHub.exe`, `_internal`, `web` and the Full edition's `team` folder together. Run these commands from the extracted folder.
 
-Both editions are standalone companion services for MD. The included `hub.json` describes the distribution. MD's native plugin loader expects an `arcmd-plugin.json` manifest and its own plugin protocol. Connect to the running hub through the [external Agent interface](castorice-md.md). Do not load these archives in the MD plugin manager.
+Both editions are standalone companion services for Studio. The included `hub.json` describes the distribution. Studio's native plugin loader expects an `arcmd-plugin.json` manifest and its own plugin protocol. Connect to the running hub through the [external Agent interface](castorice-studio.md). Do not load these archives in the Studio plugin manager.
 
 ```powershell
 .\CastoriceHub.exe start
@@ -32,7 +32,7 @@ Neither edition includes Electron, model weights or installed MCP services. It u
 
 Full serves built-in portraits from outside the static web directory. Both editions
 prioritize previous user customizations. Restore a portrait in **应用设置 → Agent 团队**
-to see its current edition default. [Team profiles and MD integration](team-protocol.md)
+to see its current edition default. [Team profiles and Studio integration](team-protocol.md)
 also documents updating from a previously saved portrait pack.
 
 ## Model modes
@@ -59,9 +59,9 @@ The adapter follows the [OpenBMB function calling guide](https://github.com/Open
 ## Client integration
 
 1. Discover the saved hub on loopback, including its stable desktop address. With no compatible service, call the trusted installed executable with `start` on a worker thread. Use the OS process API without a shell, hide the console, and bound the wait. Never obtain an executable path or arguments from model output, a document or discovery data.
-2. Rediscover after startup. Verify the pinned hub and authentication proof before sending a stored bearer. A different installation or revoked pairing requires an explicit user action. MD should not stop a shared hub when a document closes.
+2. Rediscover after startup. Verify the pinned hub and authentication proof before sending a stored bearer. A different installation or revoked pairing requires an explicit user action. Studio should not stop a shared hub when a document closes.
 3. Refresh capabilities before every turn. Display `execution.mode`, `execution.destination` and the pricing implications before sending any excerpt to a cloud route. In pure cloud mode, `execution.local_results` is `preview_each`. Keep the SSE connection open for multiple decisions on the same step. A progress event with `review_at=hub` points the user to the hub window. The application must never submit a decision for this event.
-4. Follow the [MD handoff](application-dispatch.md#md-integration-checklist). The current MD Go bridge uses the manual v1 route. Independent authorization, automatic wake, cloud disclosure, hub approval notices and editor UI acceptance remain client work.
+4. Follow the [Studio handoff](application-dispatch.md#studio-integration-checklist). The current Studio Go bridge uses the manual v1 route. Independent authorization, automatic wake, cloud disclosure, hub approval notices and editor UI acceptance remain client work.
 
 For an automatic wake example, call `scripts/host_client.py --auto --hub <absolute-path-to-CastoriceHub.exe>` with the project Python. This sample also demonstrates negotiated document selection and therefore expects local Ollama. The `HostClient.plan` method supports hub-only turns.
 
@@ -80,4 +80,4 @@ test against the executable inside the extracted folder.
 
 The build uses [PyInstaller](https://github.com/pyinstaller/pyinstaller) in directory mode and generates portable ZIPs. The approval design follows [Pydantic AI's deferred tool approach](https://github.com/pydantic/pydantic-ai/blob/main/docs/deferred-tools.md) with hub-side permission enforcement. The checks use scenario-based verification inspired by [MCP Conformance](https://github.com/modelcontextprotocol/conformance) for Castorice's own protocol.
 
-The smoke test isolates the data directory and public port. Add `--md <MD-checkout> --go <go.exe>` to compile a temporary copy of MD's Go bridge without fetching dependencies. It uses the local model with a synthetic document, verifies SSE and history recovery, then checks duplicate rejection. It does not modify the MD checkout or exercise the editor UI.
+The smoke test isolates the data directory and public port. Add `--studio <Studio-checkout> --go <go.exe>` to compile a temporary copy of Studio's Go bridge without fetching dependencies. It uses the local model with a synthetic document, verifies SSE and history recovery, then checks duplicate rejection. It does not modify the Studio checkout or exercise the editor UI.

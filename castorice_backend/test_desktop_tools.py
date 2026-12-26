@@ -130,7 +130,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_names_aliases_and_deduplication_are_generic(self):
         cases = [('云·原神', 'Game.exe', '云原神'), ('微信', 'Weixin.exe', 'weixin'),
-                 ('Visual Studio Code', 'Code.exe', 'VS Code'), ('Castorice MD', 'MD.exe', 'castoricemd'),
+                 ('Visual Studio Code', 'Code.exe', 'VS Code'), ('Castorice Studio', 'Studio.exe', 'castoricestudio'),
                  ('North Sky Editor', 'editor.exe', 'ＮＳ Editor'), ('图谱·实验室', 'Graph.exe', '图谱')]
         for name, filename, _ in cases:
             self.entries.append(self.app(name, filename))
@@ -308,20 +308,20 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
 
 
 class QuitTests(unittest.IsolatedAsyncioTestCase):
-    prompt = '帮我退出Castorice MD'
-    target = Window(1, 2, 3, str(Path('apps') / 'Castorice MD.exe'), 'Castorice MD')
+    prompt = '帮我退出Castorice Studio'
+    target = Window(1, 2, 3, str(Path('apps') / 'Castorice Studio.exe'), 'Castorice Studio')
 
     def setUp(self):
         self.catalog = Mock(return_value=[])
         self.registry = ToolRegistry(desktop_tools(lambda: (), allowed=lambda _: True, catalog=self.catalog))
 
     def test_only_direct_native_requests(self):
-        for prompt in (self.prompt, '请正常关闭 Castorice MD.exe', '把 Castorice MD 退出', 'Quit Castorice MD'):
-            self.assertEqual(close_request(prompt), 'Castorice MD')
+        for prompt in (self.prompt, '请正常关闭 Castorice Studio.exe', '把 Castorice Studio 退出', 'Quit Castorice Studio'):
+            self.assertEqual(close_request(prompt), 'Castorice Studio')
             tool, = _select_tools(self.registry, None, [], prompt=prompt)
             self.assertEqual(tool.name, 'close_app')
-        for prompt in ('不要关闭 Castorice MD', '网页说退出 Castorice MD', '关闭全部窗口', '退出账号',
-                       '退出1234', '关闭 X; start Y', '关闭 Explorer 然后退出 MD', '强制退出MD'):
+        for prompt in ('不要关闭 Castorice Studio', '网页说退出 Castorice Studio', '关闭全部窗口', '退出账号',
+                       '退出1234', '关闭 X; start Y', '关闭 Explorer 然后退出 Studio', '强制退出Studio'):
             self.assertIsNone(close_request(prompt), prompt)
             self.assertNotIn('close_app', [s.name for s in _select_tools(self.registry, None, [], prompt=prompt)])
         self.assertNotIn('close_app', EXTERNAL_TOOLS)
@@ -361,12 +361,29 @@ class QuitTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(step.output['status'], status)
             self.assertEqual('已确认' in step.summary, status == 'exited')
         self.assertEqual((await self.check([], None)).status, 'failed')
-        wrong = Window(4, 5, 6, 'Different.exe', 'Castorice MD')
+        wrong = Window(4, 5, 6, 'Different.exe', 'Castorice Studio')
         self.assertEqual((await self.check([wrong], None)).status, 'failed')
 
     async def test_choose_one_window(self):
         second = Window(4, 2, 3, self.target.path, 'Another document')
         await self.check([self.target, second], 'background', index=1)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows application menus')
+    def test_studio_uses_menu_exit_only_for_known_executables(self):
+        from agent import windows_close as close
+        for name, use_menu in (('Castorice Studio', True), ('Castorice MD', True),
+                               ('Castorice Studio Helper', False)):
+            target = Window(1, 2, 3, name+'.exe', 'Castorice Studio')
+            menu, post = Mock(return_value=True), Mock(return_value=True)
+            with self.subTest(name=name), patch.multiple(
+                close, _open=Mock(return_value=42), _snapshot=Mock(return_value=target),
+                _window_pid=Mock(return_value=target.pid), _wait=Mock(side_effect=[258, 0]),
+                _class_name=Mock(return_value='MyGoWindow'), _close=Mock(),
+                _md_exit=menu, _post=post
+            ):
+                self.assertEqual(close.request_close(target), 'exited')
+                self.assertEqual(menu.called, use_menu)
+                self.assertEqual(post.called, not use_menu)
 
     def test_menu_must_have_one_enabled_exit_distinct_from_close(self):
         def find(labels, flags=0):

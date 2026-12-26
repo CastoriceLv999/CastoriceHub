@@ -36,7 +36,7 @@ func (s Store) Monitor(ctx context.Context, base string, every time.Duration, re
 }
 
 // Uninstall removes only verified SDK-managed program directories. The caller
-// must obtain explicit consent for a shared uninstall, separate from disabling MD.
+// must obtain explicit consent for a shared uninstall, separate from disabling Studio.
 func (s Store) Uninstall(ctx context.Context) error {
 	unlock, e := s.lock()
 	if e != nil {
