@@ -76,6 +76,7 @@ class AppPolicy:
     popup: Review | None = None
     proposals: bool = False
     bili_proposal: bool = False
+    media_tools: tuple[str, ...] = ()
     request_access: bool = False
     granted: frozenset[str] = frozenset()
 

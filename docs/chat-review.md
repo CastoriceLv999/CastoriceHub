@@ -142,3 +142,12 @@ dispatch.session_review=1 时，已启用 inline_review 的原生客户端可在
 ### preview.16 配对工具
 自动调度时省略 tools 才能沿用中枢默认范围，显式空数组保留用户手动取消工具的意图。申请权限仍需要协商 inline_review 和 request_access。可见的目录不代表获准执行。
 当 dispatch.bili_proposal 为 1 且应用能核验发布账号时，可在 auto 请求同时设置 proposals 和 bili_proposal 为 true。request_bilibili 的输入与输出均为空对象。应用只从本轮用户原文构造检索条件，等待用户确认，忽略模型生成的网址。拒绝或取消后不得继续。
+
+### preview.17 媒体工具协商
+
+配对客户端每轮读取 `dispatch.media_tools`，只将应用实际能承接的已知名称交集放到请求的 `media_tools` 数组。没有交集时省略字段。Go SDK 对应 `Dispatch.MediaTools` 和请求的 `MediaTools`。仅在 `dispatch="auto"`、`proposals=true` 的纯文字聊天中使用，不适用于文档选区、宿主绑定、仅对话或已取消工具的请求。旧客户端继续沿用原协议。
+
+- `request_radio` 只提出电台名 `{"title":"暖声故事"}`，由应用显示搜索词，确认后再查找节目。
+- `request_bili_live` 只接受空对象。应用使用本轮原文和已安装的频道表解析账号，展示确认卡后再核验直播状态。只允许直播中的房间，不播放轮播录像。
+
+字段不能提供脚本、工具定义、权限或网址。中枢对未知、重复、未协商的工具名返回 422。客户端忽略未协商的返回值。取消、拒绝、换会话后不继续执行。

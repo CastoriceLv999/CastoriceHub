@@ -84,6 +84,7 @@ class MDRequest(StrictBody):
     inline_review: bool = Field(default=False,strict=True)
     proposals: bool = Field(default=False,strict=True)
     bili_proposal: bool = Field(default=False,strict=True)
+    media_tools: list[Identifier] = Field(default_factory=list, max_length=16)
     request_access: bool = Field(default=False,strict=True)
     login_id: RequestID | None = None
     history_rounds: Literal[0,3,6,12,24,49] = 0

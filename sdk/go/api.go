@@ -35,6 +35,7 @@ type Capabilities struct {
 		InlineReview   int             `json:"inline_review"`
 		Proposals      int             `json:"proposals"`
 		BiliProposal   int             `json:"bili_proposal"`
+		MediaTools     []string        `json:"media_tools"`
 		RequestAccess  int             `json:"request_access"`
 		SessionReview  int             `json:"session_review"`
 		ChatReview     int             `json:"chat_review"`
@@ -174,15 +175,16 @@ type Excerpt struct {
 	Page  int    `json:"page,omitempty"`
 }
 type Turn struct {
-	RequestAccess  bool   `json:"request_access,omitempty"`
-	Proposals      bool   `json:"proposals,omitempty"`
-	BiliProposal   bool   `json:"bili_proposal,omitempty"`
-	HistoryBudget  int    `json:"history_budget,omitempty"`
-	HistoryRounds  int    `json:"history_rounds,omitempty"`
-	LoginID        string `json:"login_id,omitempty"`
-	InlineReview   bool   `json:"inline_review,omitempty"`
-	OwnerWindow    uint64 `json:"owner_window,omitempty"`
-	ReviewSurface  string `json:"review_surface,omitempty"`
+	RequestAccess  bool     `json:"request_access,omitempty"`
+	Proposals      bool     `json:"proposals,omitempty"`
+	BiliProposal   bool     `json:"bili_proposal,omitempty"`
+	MediaTools     []string `json:"media_tools,omitempty"`
+	HistoryBudget  int      `json:"history_budget,omitempty"`
+	HistoryRounds  int      `json:"history_rounds,omitempty"`
+	LoginID        string   `json:"login_id,omitempty"`
+	InlineReview   bool     `json:"inline_review,omitempty"`
+	OwnerWindow    uint64   `json:"owner_window,omitempty"`
+	ReviewSurface  string   `json:"review_surface,omitempty"`
 	explainMissing bool
 	ID             string    `json:"request_id"`
 	Route          string    `json:"route_id"`

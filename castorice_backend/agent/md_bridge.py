@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from storage import AgentLog
 
+from .media_proposals import MEDIA_TOOLS
 from .api import TurnRequest
 from .planning import disclosure
 from .events import EVENT_TYPES, PROTOCOL_VERSION, StepProgress, encode_sse, event_schema
@@ -195,6 +196,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             if not route.get('offline') and route.get('tools_verified',True):
                 extra['dispatch']['proposals']=1
                 extra['dispatch']['bili_proposal']=1
+                extra['dispatch']['media_tools'] = list(MEDIA_TOOLS)
             if service.native_reviews:
                 extra['dispatch']['native_review'] = 1
                 extra['dispatch']['chat_review'] = 1
@@ -539,6 +541,12 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
             excluded.add('request_access')
         elif not body.inline_review or not body.proposals:
             raise HTTPException(422,{'code':'inline_review_required'})
+        if not body.media_tools:
+            excluded.add('media_tools')
+        elif (not body.proposals or body.dispatch != 'auto'
+              or len(set(body.media_tools)) != len(body.media_tools)
+              or ('tools' in body.model_fields_set and not body.tools)):
+            raise HTTPException(422, {'code': 'invalid_proposal_scope'})
         if not body.bili_proposal:
             excluded.add('bili_proposal')
         elif not body.proposals or body.dispatch != 'auto':
@@ -578,6 +586,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         route = describe(state, snapshot)
         if body.route_id != route['route_id']:
             raise HTTPException(409, {'code': 'route_changed'})
+        if not set(body.media_tools).issubset(route.get('dispatch', {}).get('media_tools', ())):
+            raise HTTPException(422, {'code': 'unavailable_media_tool'})
         allowed = set(route['tools'])
         selected = list(body.tools)
         policy = None
@@ -607,6 +617,11 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 if (body.bili_proposal and dispatch.get('bili_proposal') == 1 and omitted
                         and (common.official_account(body.messages[-1].content) or common.video_query(body.messages[-1].content))):
                     # A native proposal has no web-search or browser permission requirement.
+                    intent = None
+                if intent and intent.app and (
+                        ('request_radio' in body.media_tools and re.search(r'电台|電台|播客', intent.app))
+                        or ('request_bili_live' in body.media_tools and '直播' in intent.app)):
+                    # Do not preempt the model with a desktop launch for a media title.
                     intent = None
                 if omitted and dispatch['common_defaults'] and intent:
                     selected = [name for name in dispatch['common_tools'] if name in intent.needs]
@@ -639,6 +654,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                SETUP_GRANT in grants, authorized, notice, direct, popup,
                                proposals=body.proposals and route['dispatch'].get('proposals')==1,
                                bili_proposal=body.bili_proposal,
+                               media_tools=tuple(body.media_tools),
                                request_access=body.request_access, granted=frozenset(grants))
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})

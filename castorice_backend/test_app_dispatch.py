@@ -798,6 +798,41 @@ class DispatchTests(unittest.TestCase):
             self.assertTrue(any(e['type']=='step.end' and e['status']=='completed' and e['step_id']=='offer' for e in events),events)
             self.assertIn('request_bilibili',str(self.fake.requests[0]['body'].get('tools')))
 
+    def test_media_tools_are_negotiated_per_turn(self):
+        self.route = dict(mode='cloud', provider='dashscope', model='qwen4-35b-a3b',
+                          api_key='offline-test-key', base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')
+        with self.server():
+            _, auth = self.pair('castorice-md')
+            offered = self.caps(auth)['dispatch']['media_tools']
+            self.assertEqual(set(offered), {'request_bili_live', 'request_radio'})
+            for bad in [dict(media_tools=['launch_app']), dict(media_tools=['request_radio'] * 2),
+                        dict(media_tools=offered, tools=[]), dict(media_tools=offered, proposals=False),
+                        dict(media_tools=offered, dispatch='explicit')]:
+                body = dict(self.auto_request(auth, '播放直播'), proposals=True)
+                body.update(bad)
+                self.assertEqual(self.client.post(md.TURNS, headers=auth, json=body).status_code, 422)
+            self.assertFalse(self.fake.requests)
+            for question, name, args in [('打开原神直播', 'request_bili_live', {}),
+                                         ('播放暖声故事电台', 'request_radio', {'title':'暖声故事'})]:
+                self.fake.requests.clear()
+                self.fake.responses = [call('offer', args, name), answer('等待确认')]
+                body = dict(self.auto_request(auth, question), proposals=True, media_tools=[name])
+                with self.client.stream('POST', md.TURNS, headers=auth, json=body) as response:
+                    response.raise_for_status()
+                    events = list(stream(response))
+                tools = str(self.fake.requests[0]['body'].get('tools'))
+                self.assertIn(name, tools)
+                self.assertNotIn(next(t for t in offered if t != name), tools)
+                ends = [e for e in events if e['type']=='step.end' and e['step_id']=='offer']
+                self.assertEqual([e['status'] for e in ends], ['completed'])
+                self.assertEqual(ends[0]['output'], args)
+                self.assertFalse(self.sent)
+            self.fake.requests.clear()
+            self.fake.responses = [answer('ok')]
+            self.send(auth, dict(self.auto_request(auth,'你好'), proposals=True), lambda *_:self.fail('unexpected'))
+            for name in offered:
+                self.assertNotIn(name, str(self.fake.requests[0]['body'].get('tools')))
+
     def test_paired_proposals(self):
         self.route = dict(mode='cloud', provider='dashscope', model='qwen4-35b-a3b', api_key='offline-test-key',
                           base_url='https://dashscope.aliyuncs.com/compatible-mode/v1')

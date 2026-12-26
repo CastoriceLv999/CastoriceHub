@@ -525,7 +525,11 @@ def agent_router(
         notes = _dated(instructions)
         if offer_actions:
             from .media_proposals import proposals
-            tools=[*tools,*proposals(bili=app_policy.bili_proposal)]
+            tools=[*tools,*proposals(bili=app_policy.bili_proposal, media_tools=app_policy.media_tools)]
+            if 'request_bili_live' in app_policy.media_tools:
+                notes += '\n看直播用 request_bili_live，找已发布的视频才使用视频搜索。'
+            if 'request_radio' in app_policy.media_tools:
+                notes += '\n听网易云电台或播客用 request_radio，不能替换为同名歌曲或桌面应用。'
             if app_policy.bili_proposal:
                 notes+='\n用户要求在 B 站查找或播放视频时，调用 request_bilibili，由应用确认和核验结果。不要自行编造链接或改为手动操作指南。'
             notes+='\n用户请求歌曲、影视播放或当天天气时，用对应的 request_* 工具向应用提出请求。有歧义时只调用 ask_media_kind，不调用网页搜索或启动应用。只从用户提问和本次对话提取信息，不得包含私密数据或链接。由应用单独确认执行，不要冒充已执行。'
