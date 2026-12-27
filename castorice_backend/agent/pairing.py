@@ -30,7 +30,7 @@ class Start(StrictBody):
     hub_id: ID
     client_id: ClientID
     verifier: Digest
-    tools: list[Identifier] = Field(default_factory=list, max_length=32)
+    tools: list[Identifier] = Field(default_factory=list, max_length=64)
 
 
 class Poll(StrictBody):
@@ -46,12 +46,12 @@ class Proof(StrictBody):
 class Review(StrictBody):
     code: Annotated[str, Field(pattern=r'^[0-9]{6}$')]
     approve: bool
-    tools: list[Identifier] = Field(default_factory=list, max_length=32)
+    tools: list[Identifier] = Field(default_factory=list, max_length=64)
 
 
 class Update(StrictBody):
     revision: int = Field(ge=1)
-    tools: list[Identifier] = Field(max_length=32)
+    tools: list[Identifier] = Field(max_length=64)
 
 
 class Revoke(StrictBody):

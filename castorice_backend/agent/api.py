@@ -219,6 +219,7 @@ def agent_router(
         """Build a single Turn. Both transports use the same routing, engine and limits."""
         engine = await asyncio.to_thread(_load_engine)
         original, history = _split_messages(req.messages)
+        coding = app_policy.coding if app_policy else None
         disabled = frozenset(disabled_skills())
         explicit, prompt = (library.invocation(original) if allowed is None and not compatibility
                             else ('', original))
@@ -339,7 +340,8 @@ def agent_router(
             selected_names = ['web_search'] if use_browser and bili_fallback and not host_latest else []
         if schedule and local and not schedule['local_tools'] and selected_names is None:
             selected_names = []
-        if automatic and requested_language(prompt) and 'run_host_code' not in snapshot.available:
+        if (automatic and requested_language(prompt) and 'run_host_code' not in snapshot.available
+                and not (app_policy.request_access and app_policy.popup and app_policy.popup.chat)):
             raise HTTPException(403, '本轮未授权或无法使用本机执行，请检查语言和应用权限')
         if audience == 'native' and req.tools is None and not attachments and requested_language(prompt):
             host_entry = snapshot.entries.get('run_host_code')
@@ -386,14 +388,24 @@ def agent_router(
             tools = _select_tools(selected_registry, selected_names, attachments,
                                   cloud_registry=registry if local else None, prompt='' if compatibility else prompt,
                                   native_host=not compatibility and (allowed is None or app_policy is not None))
-        if app_policy and selected_names == ['run_host_code'] and (language := requested_language(prompt)):
+        if coding:
+            from .coding import build_tools
+            if channel or sources or attachments or group or history or automatic or compatibility:
+                raise HTTPException(403, '编程任务需要独立的本轮授权')
+            try:
+                tools = build_tools(coding, app_policy.coding_owner, tools)
+            except (ValueError, OSError):
+                raise HTTPException(422, '编程运行环境或项目目录不可用') from None
+        elif app_policy and selected_names == ['run_host_code'] and (language := requested_language(prompt)):
             tools = [for_language(tools[0], language)]
         if any(isinstance(t, MCPTool) and t.server.startswith('custom:') for t in tools):
             # An explicitly selected third-party service gets no prior conversation or attachment data.
             if req.current_files or (req.files and req.current_files is None):
                 raise HTTPException(400, '自定义 MCP 命令仅支持文字，不支持附件。')
             history, attachments, images = [], [], []
-        if scoped is not None and any(tool.name not in scoped for tool in tools):
+        if scoped is not None and any(tool.name not in scoped for tool in tools if not (
+                coding and coding.mode == 'project' and tool.name in
+                {'code_project_read', 'code_project_patch', 'code_project_undo'})):
             raise HTTPException(403, '所选工具或其依赖未获授权')
         if channel and use_browser and host_latest:
             # Verification is a read operation. Keep it separate from the Hub's visible player.
@@ -457,7 +469,7 @@ def agent_router(
         single_goal = group is not None and len(group[1]) == 1
         cloud_planning = (remote and not attachments and not hybrid.TOOL_TASK.search(prompt)
                           and (not req.tools or single_goal) and not explicit and not channel and not privileged)
-        if (not offer_actions and mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
+        if (not coding and not offer_actions and mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
                 and not (official_account(prompt) or video_query(prompt))
                 and not any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools)
                 and (single_goal or allowed is not None or req.tools is None or
@@ -473,7 +485,7 @@ def agent_router(
                                                  review['host'] if review else '', cloud.get('model', ''), current,
                                                  cloud_lead=cloud_planning)
         skills = None
-        if not compatibility and not code_info and not cloud_preview:
+        if not coding and not compatibility and not code_info and not cloud_preview:
             skills = library.select(prompt, tools, req.lang, disabled, explicit=explicit,
                                     team=bool(group or coordination))
         if explicit and (not skills or not any(s.name == explicit for s in skills.matches)):
@@ -598,6 +610,9 @@ def agent_router(
                            cloud_results=cloud_only and not compatibility,
                            cloud_destination=(route['model'] + ' · ' + planning.disclosure(route)['execution']['destination'])
                            if cloud_only else '')
+        if coding:
+            from .coding import CodingSession
+            turn.coding = CodingSession(coding)
         turn.requestable=pending_tools
         turn.granted=app_policy.granted if app_policy else frozenset()
         return turn, original, [item.file_id for item in attachments], route.get('model')

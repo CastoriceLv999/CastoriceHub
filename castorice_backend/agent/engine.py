@@ -375,6 +375,7 @@ class Turn:
         self._started = False
         self._finished = False
         self._cancel_requested = False
+        self.coding = None
         self._last_request = False  # No model request can follow the current one.
         self._setting_up = False
         self._setup = None
@@ -588,7 +589,11 @@ class Turn:
                     self._instructions = '\n'.join((self._instructions or '', text(self._lang, 'mcp.extracted'),
                                                     text(self._lang, 'citations.note')))
                     self._prompt = json.dumps({'task': self._prompt, 'document': event.output}, ensure_ascii=False)
-            if office_failure:
+            if self.coding:
+                async with aclosing(self._coding_events()) as stream:
+                    async for event in stream:
+                        yield event
+            elif office_failure:
                 self._last_request = True
                 yield ev.TextDelta(text=office_failure)
             elif self._direct_reply:
@@ -839,6 +844,58 @@ class Turn:
             self._direct_reply = ''
         finally:
             self._setting_up = False
+
+    async def _coding_events(self):
+        """Use the normal guard, tool, approval and cost paths. Only actual receipts mark success."""
+        journey = self.coding
+        if journey.project:
+            from .coding import access_tool
+            async with aclosing(self._direct_step(access_tool(journey.request), {})) as stream:
+                async for event in stream:
+                    yield event
+            if self._cancel_requested or not isinstance(event, ev.StepEnd) or event.status != 'completed':
+                raise RunCancelled('Project access was not granted')
+        names, draft, last = {}, [], None
+        async with self._agent().run_stream_events(
+            self._user_prompt(), model_settings={'dashscope_enable_thinking': self._thinking},
+            usage_limits=UsageLimits(request_limit=self._limits.max_steps),
+        ) as run:
+            self._run = run
+            if self._cancel_requested:
+                run.cancel()
+            async for item in run:
+                for event in self._translate(item):
+                    if isinstance(event, ev.TextDelta):
+                        draft.append(event.text)
+                        continue
+                    if isinstance(event, ev.StepStart):
+                        draft.clear()
+                        names[event.step_id] = event.tool
+                    if isinstance(event, ev.StepEnd):
+                        last = event
+                        journey.observe(names.pop(event.step_id, ''), event, self._tool_state.get('cloud.withheld', False))
+                    yield event
+                if self._stop is not None:
+                    raise self._stop
+                if journey.stopped:
+                    break
+        self._last_request = True
+        if self._cancel_requested:
+            return
+        if last and last.status in ('cancelled', 'declined'):
+            yield ev.TextDelta(text=last.summary)
+        elif self._tool_state.get('cloud.withheld'):
+            yield ev.TextDelta(text=text(self._lang, 'cloud.withheld'))
+        elif journey.project and last and not journey.stopped:
+            # Allow explanations of inspected files while keeping the most recent verification visible.
+            summary = ''.join(draft).strip() if last.status == 'completed' else ''
+            if journey.patched:
+                label = '本次文件变更尚未运行验证。' if self._lang == 'zh-CN' else 'These changes have not been tested.'
+            else:
+                label = (journey.last_run or last).summary
+            yield ev.TextDelta(text=(summary + '\n\n' + label).strip() if summary != label else label)
+        else:
+            yield ev.TextDelta(text=journey.receipt(self._lang))
 
     async def _review_draft(self, host: HostTool, draft: str) -> AsyncIterator[ev._Event]:
         """Recover an omitted tool call without replaying an attempt, refusal or prior message."""
@@ -1615,6 +1672,8 @@ class Turn:
                 continue
             if note and note not in notes:
                 notes.append(note)
+        if self.coding:
+            notes.append(self.coding.guidance())
         if self._sources or any(spec.cites for spec in self._tools.values()):
             notes.append(text(self._lang, 'citations.note'))
         if self._attachments:
@@ -1632,6 +1691,9 @@ class Turn:
     def _before_request(self, ctx: RunContext[Any], request_context: ModelRequestContext) -> ModelRequestContext:
         self._check_budget()
         self._deliver_steering(ctx)
+        if self.coding and (self._cancel_requested or self._app_guard and not self._app_guard()
+                            or self._cloud_results and (not self._cloud_guard or not self._cloud_guard())):
+            raise RunCancelled('Coding authorization changed')
         if self._tool_state.get('host.stopped') or (ctx.run_step >= self._limits.max_steps and not self._private_pass):
             self._last_request = True
             parameters = request_context.model_request_parameters
@@ -1645,7 +1707,15 @@ class Turn:
         self._usage.add(response.usage, self._price)
         calls_tools = any(isinstance(part, ToolCallPart) and not isinstance(part, NativeToolCallPart)
                           for part in response.parts)
+        if self.coding and sum(isinstance(p, ToolCallPart) for p in response.parts) > 1:
+            raise TurnStopped('tool_failed', '编程操作必须逐项确认。' if self._lang == 'zh-CN'
+                              else 'Only one coding operation is allowed at a time.')
         if calls_tools:
+            return
+        if (self.coding and not self.coding.project and not self.coding.nudged
+                and not self._last_request and not self.coding.stopped):
+            self.coding.nudged = True
+            ctx.enqueue('Use the supplied runner to submit the complete corrected program as a function call.')
             return
         if self._steering and not self._last_request:
             # The model has answered. Enqueued now, the message makes Pydantic AI send one more
@@ -1743,6 +1813,8 @@ class Turn:
                     self.access_denied=True
                     self._declined.add(call_id)
                     raise ToolFailed(text(self._lang,'tool.declined'))
+            if self.coding and not self.coding.start(spec.name, getattr(parsed, 'code', '')):
+                raise ToolFailed('Skipped duplicate program or exhausted retry budget.')
             if not await self._approve(spec, ctx, call_id, parsed, estimate):
                 self._declined.add(call_id)
                 raise ToolFailed(text(self._lang, 'tool.declined'))
@@ -1786,6 +1858,12 @@ class Turn:
                 if isinstance(spec,Proposal):
                     # The model receives only a static acknowledgement. No host data is read or returned.
                     return 'Pending user confirmation in the host. Nothing has been executed.'
+                if self.coding and spec.name == self.coding.request.runner and isinstance(output, dict) and (
+                        output.get('status') != 'error' and not self.coding.project
+                        or output.get('status') in ('timeout', 'output_limit')
+                        or rendered.failed and self.coding.attempts > self.coding.request.max_repairs):
+                    # No follow-up inference is required. The actual receipt stays with the client.
+                    return 'Execution finished. The user received the local result.'
                 if self._cloud_results and not isinstance(ctx, _DirectCall):
                     # Return the very same serialized value the owner saw. Never truncate an export preview.
                     try:
@@ -1836,7 +1914,11 @@ class Turn:
             key = 'declined.' + spec.name
             if self._tool_state.get(key):
                 return False
-            summary = spec.approval_preview(arguments, self._lang)
+            try:
+                summary = spec.approval_preview(arguments, self._lang)
+            except (ToolError, OSError, ValueError) as exc:
+                raise ToolFailed(text(self._lang, 'cloud.failed') if self._cloud_results
+                                 else _shorten(str(exc))) from None
             if await self._ask(ctx, summary, estimate, choices=('once',)) != 'once':
                 self._tool_state[key] = True
                 return False
@@ -1972,7 +2054,7 @@ class Turn:
                             else Rendered(text(self._lang, 'step.done'), output=part.content))
             yield from self._finish(part.tool_call_id, step, rendered)
             # A process can return useful diagnostics and still fail. Preserve them in step.end.
-            if rendered.failed:
+            if rendered.failed and not (self.coding and step.tool == self.coding.request.runner):
                 failures = self._failures.get(step.tool, 0) + 1
                 self._failures[step.tool] = failures
                 if failures >= self._limits.max_consecutive_failures:

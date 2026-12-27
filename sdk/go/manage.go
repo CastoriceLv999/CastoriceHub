@@ -15,7 +15,7 @@ func (s Store) Monitor(ctx context.Context, base string, every time.Duration, re
 		return ErrProtocol
 	}
 	for {
-		r, e := FetchRelease(ctx, base)
+		r, e := fetchRelease(ctx, base, s.Preview)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

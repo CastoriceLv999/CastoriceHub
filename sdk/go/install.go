@@ -15,7 +15,12 @@ import (
 	"time"
 )
 
-type Store struct{ Dir string }
+// Store manages a single release channel. Keep stable and preview installations
+// in distinct directories so each channel retains its own downgrade watermark.
+type Store struct {
+	Dir     string
+	Preview bool
+}
 type Installation struct{ Version, Edition, Directory string }
 type selection struct {
 	Current, Previous, Highest string
@@ -65,7 +70,7 @@ func (s Store) state() (selection, error) {
 	if e != nil {
 		return st, e
 	}
-	if json.Unmarshal(raw, &st) != nil || !id32.MatchString(st.Current) || !versionPattern.MatchString(st.Highest) || !digestID.MatchString(st.Index) {
+	if json.Unmarshal(raw, &st) != nil || !id32.MatchString(st.Current) || !versionAllowed(st.Highest, s.Preview) || !digestID.MatchString(st.Index) {
 		return st, ErrUntrusted
 	}
 	return st, nil
@@ -95,7 +100,7 @@ func (s Store) verify(id string) (Installation, error) {
 		return zero, ErrUntrusted
 	}
 	dir := filepath.Join(s.Dir, id)
-	r, e := releaseFiles(dir, 0)
+	r, e := releaseFiles(dir, 0, s.Preview)
 	if e != nil {
 		return zero, e
 	}
@@ -169,7 +174,7 @@ func (s Store) Check(r *Release) (bool, error) {
 	if r == nil {
 		return false, ErrUntrusted
 	}
-	verified, e := VerifyRelease(r.raw, r.sig)
+	verified, e := verify(r.raw, r.sig, signatureKey(), time.Now().Unix(), s.Preview)
 	if e != nil {
 		return false, e
 	}
@@ -274,7 +279,7 @@ func (s Store) Install(ctx context.Context, r *Release, edition, path string) (I
 	if r == nil {
 		return zero, ErrUntrusted
 	}
-	r, e := VerifyRelease(r.raw, r.sig)
+	r, e := verify(r.raw, r.sig, signatureKey(), time.Now().Unix(), s.Preview)
 	if e != nil {
 		return zero, e
 	}
@@ -362,7 +367,7 @@ func (s Store) Update(ctx context.Context, base string, r *Release, edition stri
 	if r == nil {
 		return Installation{}, ErrUntrusted
 	}
-	verified, e := VerifyRelease(r.raw, r.sig)
+	verified, e := verify(r.raw, r.sig, signatureKey(), time.Now().Unix(), s.Preview)
 	if e != nil {
 		return Installation{}, e
 	}

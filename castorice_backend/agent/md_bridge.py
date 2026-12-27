@@ -535,6 +535,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         location = ('/api/v1/host/turns/' if request.url.path.startswith('/api/v1/host/') else '/api/v1/md/turns/') + key
         namespace = 'chat' if chat else 'md'
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
+        if not body.coding:
+            excluded.add('coding')
+        elif chat or 'pairing_id' not in state.keys() or not request.url.path.startswith('/api/v1/host/'):
+            raise HTTPException(403, {'code': 'independent_pairing_required'})
         if body.dispatch == 'explicit':
             excluded.add('dispatch')
         if not body.request_access:
@@ -608,6 +612,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 popup.chat = True
             auto = body.dispatch == 'auto'
             grants = set(json.loads(state['tools']))
+            if body.coding and body.coding.mode == 'project':
+                if not {'run_host_code', 'list_folder', 'read_file'} <= (allowed & grants):
+                    raise HTTPException(403, {'code': 'project_grants_required'})
             notice, direct = None, ''
             if auto:
                 dispatch = route['dispatch']
@@ -655,7 +662,8 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                proposals=body.proposals and route['dispatch'].get('proposals')==1,
                                bili_proposal=body.bili_proposal,
                                media_tools=tuple(body.media_tools),
-                               request_access=body.request_access, granted=frozenset(grants))
+                               request_access=body.request_access, granted=frozenset(grants), coding=body.coding,
+                               coding_owner=digest([state['pairing_id'], generation, body.space_id, body.session_id]))
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})
         if not set(selected) <= allowed:
@@ -723,7 +731,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 if remembered_tools and policy and policy.current():
                     from .pairing import Update
                     names=sorted(set(json.loads(state['tools']))|remembered_tools)
-                    if len(names)<=32:
+                    if len(names)<=64:
                         try:
                             validate_app(names)
                             pairings.change(policy.pairing_id,Update(revision=state['revision'],tools=names),invalidate)
@@ -808,7 +816,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                 name=job.turn.asking_access.get(event.step_id)
                                 if name in job.turn.requestable and name not in policy.granted and not name.startswith('ext_'):
                                     names=sorted(set(policy.granted)|remembered_tools|{name})
-                                    if len(names)<=32:
+                                    if len(names)<=64:
                                         try:
                                             validate_app(names)
                                         except HTTPException:

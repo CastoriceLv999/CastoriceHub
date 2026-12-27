@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .tools import Source
+from .coding import CodingRequest
 
 MAX_BODY = 2 * 1024 * 1024
 MAX_TEXT = 128_000
@@ -80,6 +81,7 @@ class Binding(StrictBody):
 
 
 class MDRequest(StrictBody):
+    coding: CodingRequest | None = None
     request_id: RequestID
     route_id: Digest
     space_id: Identifier
@@ -104,6 +106,11 @@ class MDRequest(StrictBody):
 
     @model_validator(mode='after')
     def check_turn(self) -> Self:
+        if self.coding and (self.dispatch != 'explicit' or self.tools != [self.coding.runner]
+                or len(self.messages) != 1 or self.context or self.host or self.proposals or self.login_id
+                or self.history_rounds or self.history_budget or self.request_access or self.media_tools
+                or self.bili_proposal):
+            raise ValueError('Coding requires a fresh explicit turn with only the selected runtime')
         if len(set(self.tools)) != len(self.tools):
             raise ValueError('Duplicate tool selection')
         if self.messages[-1].role != 'user' or any(not m.content.strip() for m in self.messages):
