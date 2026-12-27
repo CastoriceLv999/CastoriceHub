@@ -201,6 +201,24 @@ class ProgramTeam(unittest.IsolatedAsyncioTestCase):
             ["failed"],
         )
 
+    def test_static_review_cannot_invent_local_results(self):
+        from agent.team_programming import _grounded_review
+
+        for text in ("测试用例输出结果为 7。", "计算结果为38元。", "The output is 53."):
+            self.assertEqual(
+                _grounded_review("accept", text, "8", "zh-CN")[0], "invalid"
+            )
+            action, report = _grounded_review(
+                "accept", "空输入和重复值都经过检查。" + text, "8", "zh-CN"
+            )
+            self.assertEqual(action, "accept")
+            self.assertNotIn(text, report)
+            self.assertIn("不一致", report)
+        neutral = "空列表返回0，重复值按规则处理。"
+        self.assertEqual(
+            _grounded_review("accept", neutral, "8", "zh-CN"), ("accept", neutral)
+        )
+
     def test_no_credit_for_empty_or_contradictory_review(self):
         from agent.team_programming import _decision
 

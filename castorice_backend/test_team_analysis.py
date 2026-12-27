@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from agent import events as ev
 from agent.engine import TurnStopped
 from agent.team import MEMBERS, actor_id
-from agent.team_analysis import run_analysis
+from agent.team_analysis import _equation, _evidence, run_analysis
 from agent.team_feed import Timeline
 from agent.team_work import TeamSession
 
@@ -66,6 +66,10 @@ class Session:
         return 'result of ' + data['task']
 
 
+def checked(answer, *lines):
+    return json.dumps(dict(facts=['Provided values'], equations=list(lines), answer=answer))
+
+
 async def collect(session):
     async with asyncio.timeout(3):
         return [event async for event in run_analysis(session)]
@@ -107,6 +111,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(c[1]['sources'], {'3': 'Gamma only'})
         self.assertEqual([r['result'] for r in c[1]['previous']], ['result of B'])
         self.assertEqual([r['result'] for r in d[1]['previous']], ['result of 独立计算', 'result of C'])
+        self.assertEqual(d[1]['sources'], {'1': 'Alpha only', '2': 'Beta only', '3': 'Gamma only'})
         for name, call in zip(session.names, (a, b, c, d)):
             self.assertIn(name, call[0])
         self.assertEqual(final[1]['question'], session.question)
@@ -128,7 +133,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('未得到有效分工', events[1].summary)
                 self.assertEqual(session.peak, 1)
                 self.assertEqual(len(session.requests), 5)
-                self.assertEqual(len(session.requests[-2][1]['previous']), 2)
+                self.assertTrue(session.requests[-2][1]['blind_review'])
+                self.assertEqual(session.requests[-2][1]['previous'], [])
                 self.assertEqual(len(set(c[1]['task'] for c in session.requests[1:-1])), 3)
 
     async def test_two_independent_tasks_and_one_leader_review(self):
@@ -251,7 +257,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         _, a, b, review, _ = session.requests
         self.assertEqual(a[1]['sources'], {'1': session.question})
         self.assertEqual(b[1]['sources'], {'1': session.question})
-        self.assertEqual(len(review[1]['previous']), 2)
+        self.assertEqual(review[1]['previous'], [])
+        self.assertTrue(review[1]['blind_review'])
         self.assertNotIn('模拟', str(session.requests[1:]))
 
     async def test_agreement_uses_two_full_isolated_answers_and_no_third_or_summary_call(self):
@@ -262,7 +269,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 session.assign = TeamSession.assign.__get__(session)
                 async def analyze(data):
                     await asyncio.sleep(0)
-                    return '8'
+                    return checked('8','10+1-3=8')
                 session.analyze = analyze
                 events = await collect(session)
                 self.assertEqual(session.calls, 3)
@@ -289,7 +296,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 if count == 5:
                     self.assertEqual(tasks[-1]['after'], [1, 2])
                     self.assertEqual(tasks[-1]['kind'], 'verify')
-                    self.assertEqual(len(session.requests[-2][1]['previous']), 2)
+                    self.assertTrue(session.requests[-2][1]['blind_review'])
+                self.assertEqual(session.requests[-2][1]['previous'], [])
                 self.assertEqual(len(session.requests[-1][1]['reports']), count-2)
 
     async def test_leader_requests_one_targeted_recheck_using_the_original_record(self):
@@ -334,7 +342,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         session.lang = 'zh-CN'
         session.question = '先增加3再减少1。只输出整数。'
         async def analyze(data):
-            return '2'
+            return checked('2','3-1=2')
         session.analyze = analyze
         events = await collect(session)
         self.assertIn('两种方法', events[1].summary)
@@ -366,7 +374,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         from agent.team_request import TeamOptions
         from test_agent_engine import FakeDashScope, answer, collect as collect_turn
         plan = '{"independent":["Solve by subtraction","Solve with an equation"]}'
-        for responses, contributors in ((['7','7'], 2), (['7','6','7','7'], 3)):
+        ok = checked('7','11-4=7')
+        for responses, contributors in (([ok,checked('7','7+4=11')], 2), ([ok,'6',ok,'7'], 3)):
             with self.subTest(contributors=contributors):
                 fake = FakeDashScope(*(answer(t) for t in [plan,*responses]))
                 turn = Turn(fake.model(), '11 apples, four sold. How many remain?')
@@ -380,3 +389,68 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([e.requests for e in events if isinstance(e,ev.Usage)], [len(fake.requests)])
                 self.assertFalse(any(r['body'].get('tools') for r in fake.requests))
                 self.assertEqual(turn.team_work.revisions, 2)
+
+    def test_equations_are_bounded_exact_arithmetic_only(self):
+        for valid in ('(12-8)*3=12','0.1+0.2=0.3','6÷3×4＝8','9-11=-2','17+2=20-1'):
+            self.assertIs(_equation(valid), True, valid)
+        self.assertIs(_equation('2*7=15'), False)
+        for unsupported in (None, '2**99=3', '15//2=7', '1/0=0', 'a+2=3', '1+1=2=2', 'f(2)=3',
+                            '1e309+2=0', '9'*40+'+1=0', '1+'*79+'1=1', '1+'*12+'1=13',
+                            '('*9 + '1+1' + ')'*9 + '=2', '__import__("sys").exit()'):
+            self.assertIsNone(_equation(unsupported), str(unsupported))
+        self.assertEqual(_evidence(checked('x=9,y=3','6+3=9'))['evidence'], 'unverified')
+        self.assertEqual(_evidence(checked('x=8','6+3=9'))['evidence'], 'unverified')
+        self.assertEqual(_evidence(checked('x=8','6+3=8'))['evidence'], 'false_equation')
+
+    async def test_matching_invalid_equations_trigger_a_blind_recheck(self):
+        for unsupported in ('17', checked('17','7+9=17'), checked('17','16+1=17','9+7=17')):
+            with self.subTest(raw=unsupported):
+                session = Session('{"independent":["Sum items","Reconstruct original sum"]}')
+                session.question = '7 red, 9 blue. Total?'
+                session.answers = ['16']
+
+                async def analyze(data):
+                    if data.get('blind_review'):
+                        self.assertFalse(data['previous'])
+                        self.assertNotIn('17', str(data))
+                        return checked('16','7+9=16')
+                    return unsupported
+
+                session.analyze = analyze
+                events = await collect(session)
+                self.assertEqual(session.calls, 5)
+                self.assertEqual(events[-1].text, '16')
+                review = [e for e in events if getattr(e, 'tool', None)=='subtask'][-1]
+                self.assertTrue(review.input['blind_review'])
+                self.assertEqual(review.input['after'], [1,2])
+                self.assertEqual(session.requests[-2][1]['sources'], {'1':session.question})
+                reports = session.requests[-1][1]['reports']
+                self.assertEqual(reports[2]['evidence'], 'provided')
+                self.assertIn('7+9=16',reports[2]['result'])
+                self.assertNotEqual(reports[0]['evidence'], 'provided')
+                self.assertNotIn('equations', events[-1].text)
+
+    async def test_engine_reserves_the_fourth_call_and_never_completes_without_two_contributors(self):
+        from agent.engine import Turn
+        from agent.team import Roster
+        from agent.team_request import TeamOptions
+        from test_agent_engine import FakeDashScope, answer, collect as collect_turn
+        plan = '{"independent":["Calculate","Cross-check"]}'
+        for responses, contributors, status in (
+            ([plan, checked('4','2+2=4'), checked('5','2+2=5'), '4'], 2, 'completed'),
+            (['{"requires_tools":true}'], 0, 'incomplete'),
+            ([plan, checked('4','2+2=4'), '{}'], 1, 'failed'),
+            ([plan, '{"facts":[],"answer":" "}'], 0, 'failed'),
+        ):
+            with self.subTest(responses=responses):
+                fake = FakeDashScope(*(answer(t) for t in responses))
+                turn = Turn(fake.model(), 'Add 2 and 2.')
+                opt = TeamOptions(version=1, mode='on', max_calls=4, concurrency=1)
+                turn.team_work = TeamSession(turn, opt, Roster(), False)
+                events = await collect_turn(turn)
+                self.assertEqual(events[-1].status, status)
+                self.assertEqual(len(fake.requests), len(responses))
+                self.assertEqual(len(turn.team_work.completed_agents), contributors)
+                self.assertEqual(turn.team_work.calls, len(responses))
+                if status == 'completed':
+                    self.assertEqual([e.text for e in events if isinstance(e, ev.TextDelta)], ['4'])

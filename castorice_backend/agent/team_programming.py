@@ -213,6 +213,40 @@ def _decision(raw):
     return action, note
 
 
+def _grounded_review(action, note, stdout, lang):
+    """A static reviewer never receives local output. Reconcile claims locally."""
+    if action != "accept" or not isinstance(stdout, str) or len(stdout) > 1024:
+        return action, note
+    actual = stdout.strip()
+    if not re.fullmatch(r"[+-]?\d+(?:\.\d+)?", actual):
+        return action, note
+    claim = re.compile(
+        r"(?:输出(?:的?结果)?|(?:计算|运行|打印|执行|示例|样例|测试用例)(?:结果|值)|"
+        r"(?:prints?|output|result|printed|computed)(?:\s+value)?)"
+        r"\s*(?:应当?为|得到|是|为|等于|[=:：]|is|was|of|equals)?[\x60* \t:：]*([+-]?\d+(?:\.\d+)?)",
+        re.I,
+    )
+    # Do not export the comparison or let a made-up receipt stand in for an audit.
+    keep = []
+    discarded = False
+    for sentence in re.split(r"(?<=[。！？；])|(?<=[.!?;])\s+", note):
+        if any(m[1] != actual for m in claim.finditer(sentence)):
+            discarded = True
+            continue
+        keep.append(sentence)
+    if not discarded:
+        return action, note
+    remaining = " ".join(keep).strip()
+    if _decision(_data(dict(action="accept", note=remaining)))[0] != "accept":
+        return "invalid", ""
+    warning = (
+        "审查中的数值推断与终端不一致，已省略该句，请以本机输出为准。"
+        if lang == "zh-CN"
+        else "An unverified numeric claim disagreed with the terminal and was omitted. Use the local output."
+    )
+    return action, remaining + " " + warning
+
+
 async def _audit(s, request, extra="", *, retry=False):
     note = (
         "Independent reviewer acting for Castorice. Choose the next step based on the specification and submitted "
@@ -254,7 +288,16 @@ async def _audit(s, request, extra="", *, retry=False):
                     counterexample=parts[2] if len(parts) > 2 else "",
                 )
             )
-    return _decision(text)
+    action, reason = _decision(text)
+    receipt = s.turn.coding.last_run
+    return _grounded_review(
+        action,
+        reason,
+        (receipt.output or {}).get("stdout", "")
+        if receipt and isinstance(receipt.output, dict)
+        else "",
+        s.lang,
+    )
 
 
 async def _consult(s, issue):
