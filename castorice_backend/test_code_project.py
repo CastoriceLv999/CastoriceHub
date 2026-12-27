@@ -29,6 +29,23 @@ class ProjectTests(unittest.IsolatedAsyncioTestCase):
         self.read, self.patch, self.undo = project_tools(self.root, 'client-a')
         self.ctx = SimpleNamespace(message_id='1', lang='zh-CN')
 
+    def test_canonical_temp_below_profile(self):
+        from unittest.mock import patch
+        temp = self.base / 'AppData' / 'Local' / 'Temp'
+        example = temp / 'temporary-project'
+        example.mkdir(parents=True)
+        # A different spelling of TEMP must not change which directory is trusted.
+        with patch.object(tempfile, 'gettempdir', return_value=str(temp / '..' / 'Temp')):
+            self.assertEqual(validate_project_root(example), example)
+            with self.assertRaises(ValueError):
+                validate_project_root(temp)
+            with self.assertRaises(ValueError):
+                validate_project_root(temp.parent)
+            nested = example / 'AppData'
+            nested.mkdir()
+            with self.assertRaises(ValueError):
+                validate_project_root(nested)
+
     async def inspect(self, action, **kwargs):
         return await self.read.handler(self.ctx, self.read.parameters(action=action, **kwargs))
 

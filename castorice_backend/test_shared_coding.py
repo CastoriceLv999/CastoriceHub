@@ -140,7 +140,7 @@ class PairedCodingTests(unittest.TestCase):
 
     @unittest.skipUnless(__import__("os").name == "nt", "Host projects require Windows")
     def test_authorized_project_and_one_turn_undo(self):
-        folder = self.path.parent / "reviewed"
+        folder = self.path.parent.resolve(strict=True) / "reviewed"
         folder.mkdir()
         with self.server() as c:
             _, denied = self.pair("castorice-stub", "run_host_code")

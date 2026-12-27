@@ -113,7 +113,10 @@ def validate_project_root(root: Path) -> Path:
                 raise ToolError(_UNSAFE)
         # On Windows the user's temporary folder itself lives below AppData. A selected
         # temporary project may be used without exposing the rest of that private tree.
-        temp = Path(tempfile.gettempdir())
+        # Windows may return an 8.3 alias for the profile in TEMP. Compare the
+        # expanded path to canonical project roots. The user-supplied path still
+        # has to pass each linked-component check below before it can be used.
+        temp = Path(tempfile.gettempdir()).resolve(strict=True)
         if root == temp:
             raise ToolError(_UNSAFE)
         for item in (*reversed(root.parents), root):
