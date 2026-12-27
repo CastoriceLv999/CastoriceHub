@@ -1,0 +1,257 @@
+"""Team analysis and coding through the actual paired API. Only synthetic data is used."""
+
+import asyncio
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import test_shared_coding as fixtures
+from agent.coding import CodingRequest, CodingSession
+from agent.engine import Turn, TurnStopped
+from agent.local_code import sandbox_tool
+from agent.team import Roster
+from agent.team_feed import Timeline
+from agent.team_programming import contract, with_tests
+from agent.team_request import TeamOptions, member_count
+from agent.team_work import TeamSession, RequestGate
+from test_agent_engine import answer, call, collect, of
+from test_dashscope_responses import FakeDashScope
+from test_host_protocol import stream
+
+QUESTION = "请测试 Python 函数 total_amount(values)，把字符串金额转整数求和并实际运行。"
+CASES = '{"function":"total_amount","cases":[{"args":[["2","8"]],"expected":10},{"args":[[]],"expected":0}]}'
+BAD = "def total_amount(values):\n    return sum(values)\nprint(total_amount(['12','15','8']))"
+OK = BAD.replace("sum(values)", "sum(int(x) for x in values)")
+
+
+def options(mode="on", **kw):
+    return TeamOptions(version=1, mode=mode, **kw)
+
+
+def run_code(steps, opts=None, cloud=False):
+    fake = FakeDashScope(*steps)
+    turn = Turn(fake.model(), QUESTION, tools=[sandbox_tool()], cloud_results=cloud, cloud_guard=lambda: True)
+    turn.coding = CodingSession(CodingRequest(**fixtures.options()))
+    turn.team_work = TeamSession(turn, opts or options(), Roster(), cloud)
+    return turn, fake
+
+
+class ProgramTeam(unittest.IsolatedAsyncioTestCase):
+    async def test_fix_actual_error_and_verify_independently(self):
+        turn, fake = run_code(
+            [
+                answer("convert integers"),
+                answer(CASES),
+                call("a", {"code": BAD}, "run_python"),
+                call("b", {"code": OK}, "run_python"),
+                answer("Check empty input."),
+            ],
+            options(concurrency=1),
+        )
+        events = await collect(turn)
+        self.assertEqual(events[-1].status, "completed", events[-4:])
+        self.assertEqual(len(fake.requests), 5)
+        nodes = Timeline("test", turn.message_id)
+        for e in events:
+            nodes.observe(e)
+        rows = nodes.snapshot()["nodes"]
+        self.assertEqual([n["kind"] for n in rows], ["architect", "tester", "developer", "reviewer"])
+        self.assertEqual(len({n["agent_id"] for n in rows}), 4)
+        self.assertEqual(rows[-1]["after"], [1, 2, 3])
+        self.assertTrue(all(n["status"] == "completed" for n in rows))
+        self.assertEqual([bool(r["body"].get("tools")) for r in fake.requests], [False, False, True, True, False])
+        ends = of(events, "step.end")
+        receipts = [e for e in ends if isinstance(e.output, dict) and "exit_code" in e.output]
+        self.assertEqual(len(receipts), 2)
+        self.assertIn("TypeError", receipts[0].output["stderr"])
+        self.assertIn("TypeError", str(fake.requests[3]["body"]))
+        self.assertNotIn("expected", str(fake.requests[2]["body"]["input"]))
+        self.assertNotIn("TypeError", str(fake.requests[-1]["body"]))
+        self.assertIn("earlier_submissions", str(fake.requests[-1]["body"]))
+        self.assertIn("sum(values)", str(fake.requests[-1]["body"]))
+        self.assertIn("assert total_amount([]) == 0", receipts[-1].input["code"])
+        self.assertEqual(receipts[-1].output["stdout"].strip(), "35")
+        self.assertEqual(ends[-1].output["calls"], 5)
+        self.assertEqual(ends[-1].output["members"], 4)
+        self.assertTrue(all(r["body"]["max_output_tokens"] > 0 for r in fake.requests))
+
+    async def test_decline_does_not_replan_or_forward_output(self):
+        turn, fake = run_code(
+            [answer("plan"), answer(CASES), call("a", {"code": BAD}, "run_python")], options(concurrency=1), True
+        )
+
+        def decline(e):
+            if e.type == "approval.required":
+                turn.decide(e.approval_id, False)
+
+        events = await collect(turn, decline)
+        self.assertEqual(len(fake.requests), 3)
+        self.assertEqual(of(events, "step.end")[-1].output["status"], "declined")
+        self.assertNotIn("reviewer", [e.input.get("kind") for e in of(events, "step.start") if e.input])
+
+    async def test_budget_is_checked_before_extra_request(self):
+        turn, fake = run_code(
+            [answer("plan"), answer(CASES), call("a", {"code": BAD}, "run_python")],
+            options(max_calls=4, concurrency=1),
+        )
+        events = await collect(turn)
+        self.assertLessEqual(len(fake.requests), 4)
+        self.assertEqual(events[-1].status, "incomplete", events[-5:])
+        self.assertEqual(of(events, "error")[0].code, "budget_exceeded")
+
+    async def test_output_contract_uses_diagnostic_without_faking_process_exit(self):
+        turn, fake = run_code(
+            [
+                answer(CASES),
+                call("a", {"code": OK + "\nprint(8)"}, "run_python"),
+                call("b", {"code": OK}, "run_python"),
+                answer("Verify negative inputs."),
+            ],
+            options(max_members=3, max_calls=4, concurrency=1),
+        )
+        turn.team_work.question = turn._prompt = QUESTION + "只打印示例的总数。"
+        events = await collect(turn)
+        steps = [e for e in of(events, "step.end") if isinstance(e.output, dict) and "exit_code" in e.output]
+        self.assertEqual(len(steps), 2, events[-5:])
+        self.assertEqual(steps[0].status, "failed")
+        self.assertEqual(steps[0].output["exit_code"], 0)
+        self.assertIn("validation_error", str(fake.requests[2]["body"]))
+        self.assertEqual(steps[1].output["stdout"].strip(), "35")
+
+    async def test_invalid_assignee_output_is_not_a_pass(self):
+        turn, fake = run_code(
+            [
+                answer("def demo(): return 2"),
+                answer(CASES),
+                call("run", {"code": OK}, "run_python"),
+                answer("2"),
+                answer("Check the input signature."),
+            ],
+            options(max_members=3, concurrency=1),
+        )
+        events = await collect(turn)
+        self.assertEqual(len(fake.requests), 5)
+        self.assertNotIn("def demo", str(fake.requests[2]["body"]))
+        self.assertEqual(events[-1].status, "completed")
+        self.assertIn("Check the input", of(events, "text.delta")[-1].text)
+        turn, fake = run_code(
+            [answer(CASES), call("run", {"code": OK}, "run_python"), answer("2"), answer("3")],
+            options(max_members=3, max_calls=4, concurrency=1),
+        )
+        events = await collect(turn)
+        self.assertEqual(len(fake.requests), 4)
+        self.assertEqual(events[-1].status, "incomplete")
+        self.assertEqual(
+            [r.status for r in of(events, "step.end") if r.input and r.input.get("kind") == "reviewer"], ["failed"]
+        )
+
+    async def test_stop_and_cancel_all_workers(self):
+        turn, fake = run_code([])
+        started = asyncio.Event()
+
+        async def block(*args, **kw):
+            started.set()
+            await asyncio.sleep(10)
+
+        with patch("agent.team_programming._design", block):
+            task = asyncio.create_task(collect(turn))
+            await started.wait()
+            turn.cancel()
+            events = await asyncio.wait_for(task, 1)
+        self.assertEqual(events[-1].status, "cancelled")
+        self.assertFalse(turn._steps)
+
+    def test_concurrent_reservations_and_wrong_usage(self):
+        turn, _ = run_code([], options(max_tokens=2048))
+        session = turn.team_work
+        first, second = RequestGate(session, 1400), RequestGate(session, 2000)
+        from pydantic_ai.models import ModelRequestContext
+        from pydantic_ai.models import ModelRequestParameters
+
+        ctx = ModelRequestContext(
+            model=turn._model, messages=[], model_settings=None, model_request_parameters=ModelRequestParameters()
+        )
+        self.assertEqual(first.begin(ctx).model_settings["max_tokens"], 1400)
+        self.assertEqual(second.begin(ctx).model_settings["max_tokens"], 648)
+        self.assertEqual(session.remaining, 0)
+        with self.assertRaises(TurnStopped):
+            RequestGate(session, 32).begin(ctx)
+        self.assertEqual(session.calls, 2)
+        first.complete(SimpleNamespace(usage=SimpleNamespace(output_tokens=1000)))
+        self.assertEqual(session.remaining, 400)
+        with self.assertRaises(TurnStopped):
+            second.complete(SimpleNamespace(usage=SimpleNamespace(output_tokens=650)))
+
+    def test_no_executable_test_strings_or_unsafe_fields(self):
+        for raw in (
+            "null",
+            '{"function":"exec","cases":[{"args":[],"expected":0}]}',
+            CASES.replace("total_amount", "other"),
+            CASES.replace("10", "1e500"),
+        ):
+            self.assertIsNone(contract(raw, QUESTION))
+        self.assertEqual(with_tests(None, {"code": "print(3)"}), {"code": "print(3)"})
+        self.assertEqual(member_count(options("auto"), "你好", False, 8), 0)
+        self.assertEqual(member_count(options("on", max_members=3), QUESTION, True, 6), 3)
+
+
+class PairedTeam(unittest.TestCase):
+    setUp = fixtures.PairedCodingTests.setUp
+    server = fixtures.PairedCodingTests.server
+    start = fixtures.PairedCodingTests.start
+    review = fixtures.PairedCodingTests.review
+    discover = fixtures.PairedCodingTests.discover
+    pair = fixtures.PairedCodingTests.pair
+    body = fixtures.PairedCodingTests.body
+    caps = fixtures.PairedCodingTests.caps
+
+    def test_direct_cloud_requires_owner_even_with_chat_grant(self):
+        self.route = dict(
+            provider="modelbest",
+            mode="cloud",
+            base_url="https://api.modelbest.cn/v1",
+            model="MiniCPM-V-4.7-35B-A3B",
+            api_key="synthetic",
+            tools_verified=True,
+        )
+        with self.server() as c:
+            _, auth = self.pair("castorice-lab")
+            body = dict(self.body(auth, "团队分析示例"), team=options().model_dump())
+            seen = []
+
+            def reject(row, url):
+                seen.append(row["summary"])
+                return dict(approved=False)
+
+            events = fixtures.PairedCodingTests.send(self, auth, body, reject)
+            self.assertEqual(len(seen), 1)
+            self.assertIn("8192", seen[0])
+            self.assertFalse(self.fake.requests)
+            self.assertEqual(events[-1]["status"], "cancelled")
+            self.assertFalse([e for e in events if e.get("tool") == "subtask"])
+            self.assertEqual(c.post("/api/v1/host/turns", headers=auth, json=body).status_code, 409)
+
+    def test_application_isolation_and_modes(self):
+        path = "/api/v1/host/turns"
+        with self.server() as c:
+            _, auth = self.pair("castorice-lab", "run_python")
+            self.assertEqual(self.caps(auth)["dispatch"]["team_work"], 1)
+            body = dict(self.body(auth, QUESTION), team=options().model_dump())
+            for extra in [
+                dict(tools=["run_python"]),
+                dict(dispatch="auto"),
+                dict(history_rounds=3),
+                dict(team=dict(version=1, mode="on", concurrency=3)),
+                dict(team=dict(version=1, mode="on", max_members=True)),
+                dict(team=dict(version=1, mode="on", max_calls=20)),
+            ]:
+                self.assertEqual(c.post(path, headers=auth, json=body | extra).status_code, 422)
+            self.assertEqual(c.post("/api/v1/md/turns", headers=auth, json=body).status_code, 403)
+            for mode in ("off", "auto"):
+                self.fake.responses = [answer("hi")]
+                body = dict(self.body(auth, "你好"), team=options(mode).model_dump())
+                with c.stream("POST", path, headers=auth, json=body) as r:
+                    events = list(stream(r))
+                self.assertFalse(any(e.get("tool") == "subtask" for e in events))
+                self.assertEqual(sum(e.get("tool") == "team_budget" for e in events), int(mode == "auto"))
+                self.assertEqual(events[-1]["status"], "completed")

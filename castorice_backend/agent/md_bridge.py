@@ -535,6 +535,10 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         location = ('/api/v1/host/turns/' if request.url.path.startswith('/api/v1/host/') else '/api/v1/md/turns/') + key
         namespace = 'chat' if chat else 'md'
         excluded = {'request_id'} if body.host else {'request_id', 'host'}
+        if not body.team:
+            excluded.add('team')
+        elif chat or 'pairing_id' not in state.keys() or not request.url.path.startswith('/api/v1/host/'):
+            raise HTTPException(403, {'code': 'independent_pairing_required'})
         if not body.coding:
             excluded.add('coding')
         elif chat or 'pairing_id' not in state.keys() or not request.url.path.startswith('/api/v1/host/'):
@@ -662,7 +666,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                                proposals=body.proposals and route['dispatch'].get('proposals')==1,
                                bili_proposal=body.bili_proposal,
                                media_tools=tuple(body.media_tools),
-                               request_access=body.request_access, granted=frozenset(grants), coding=body.coding,
+                               request_access=body.request_access, granted=frozenset(grants), coding=body.coding, team=body.team,
                                coding_owner=digest([state['pairing_id'], generation, body.space_id, body.session_id]))
         elif body.dispatch != 'explicit':
             raise HTTPException(403, {'code': 'independent_pairing_required'})

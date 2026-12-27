@@ -81,4 +81,47 @@ return client.RunCoding(ctx, turn, func(e hub.CodingEvent) error {
 - For project steps, `Result.Action` identifies reads, searches, Git status or diffs, patches and undo. Check `Truncated` before treating a listing or file as complete. For a partial read, `NextStart` and `NextColumn` locate the remaining text. Show `Files` and `UndoAvailable` after edits. Only request undo on the user's explicit instruction in the same project and session.
 - For `ReviewAt == "hub"`, keep reading while the user reviews in the Hub. An application implementing [in-chat review](../../docs/chat-review.md) can opt in before sending and pass `e.Event` to `PlaceReview`. Use `Decide` only for an actual client-owned `approval.required` after user review. Never execute code or apply patches from the event payload.
 
+## Team analysis and coding
+
+Any independently paired application can request a team on its current Hub route. Refresh `client.Capabilities(ctx)` and check `caps.Dispatch.TeamWork == 1`. The older `caps.Team.Version` only describes the read-only catalog and task feed. Older Hubs keep their existing chat and coding paths when `Turn.Team` is nil. The new planners return `ErrProtocol` on unsupported Hubs. Avoid silently changing the user's choice or retrying the POST.
+
+| User choice | SDK call |
+| --- | --- |
+| Analyze one prompt without tools | `caps.PlanTeam(space, session, prompt, hub.TeamOptions{Mode: "on"})` |
+| Let the Hub choose single or team coding | `caps.PlanTeamCoding(space, session, prompt, coding, hub.TeamOptions{Mode: "auto"})` |
+| Suppress implicit delegation on an ordinary planned turn | `caps.ConfigureTeam(&turn, hub.TeamOptions{Mode: "off"})` |
+
+Both active modes send one user message with explicit tool dispatch. Analysis sends `tools: []`. Coding requires `caps.Dispatch.Coding == 1` and reuses the sandbox, host or project checks above. Omit chat history, excerpts, login state, proposals and host bindings. The `off` setting leaves the original tool selection and scope untouched.
+
+| TeamOptions field | Default for zero | Allowed range |
+| --- | --- | --- |
+| `MaxMembers` | 4 | 2–4 |
+| `MaxCalls` | 8 | 4–12 |
+| `MaxTokens` | 8192 | 2048–32768 total output tokens |
+| `Concurrency` | 2 | 1–2 |
+
+Choose `Mode` explicitly. The SDK fills in version 1. The token limit covers output across the turn. A cloud provider may also bill for input. Show the user the selected route, limits and any Hub review prompts.
+
+```go
+turn, err := caps.PlanTeamCoding(space, session, prompt,
+    hub.CodingOptions{Mode: "project", Language: "go", ProjectRoot: selectedFolder},
+    hub.TeamOptions{Mode: "on", MaxMembers: 3, MaxCalls: 6})
+if err != nil {
+    return err
+}
+if err := saveID(turn.ID); err != nil {
+    return err
+}
+return client.RunTeam(ctx, turn, func(e hub.TeamEvent) error {
+    return renderTeamEvent(e)
+})
+```
+
+[Go examples](team_example_test.go) show analysis, coding, opt-out and event handling. `RunTeam` reads the initiating stream once. Existing `Start` callbacks can decode individual events with `event.TeamEvent()`.
+
+- `Plan` reports the chosen strategy, reason and limits. An automatic turn may use `single`.
+- `RunTeam` carries `Member` across interleaved progress and result events by `StepID`. Use `Member.Kind` for roles such as `architect`, `developer`, `tester` and `reviewer` or other work such as `read`. Render `Output` as untrusted data. Merge `Snapshot` and `Watch` tasks by the same step ID.
+- The embedded `CodingEvent` keeps source, live output, execution receipts and review notifications. For `ReviewAt == "hub"` keep reading and let the user decide in the Hub. Only use `Decide` for a client-owned request with explicit user input, or to decline. The SDK grants no approvals automatically.
+- `Budget` reports calls and total output tokens. Check `message.end` and the individual step outcomes. If the initiating stream disconnects, use `Recover` with the saved ID.
+
 See the repository's `docs/hub-service.md`, `docs/host-protocol.md`, `docs/team-protocol.md` and `docs/application-dispatch.md` for the full wire contract. Run `go test ./...` and `go vet ./...` offline. The repository script `scripts/check_service.py` additionally exercises signed package installation in an isolated environment.

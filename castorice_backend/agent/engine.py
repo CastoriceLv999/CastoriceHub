@@ -376,6 +376,8 @@ class Turn:
         self._finished = False
         self._cancel_requested = False
         self.coding = None
+        self.team_work = None
+        self._team_limiter = None
         self._last_request = False  # No model request can follow the current one.
         self._setting_up = False
         self._setup = None
@@ -418,6 +420,8 @@ class Turn:
     def cancel(self) -> None:
         """Stop the turn: the model stream and any running tools are cancelled."""
         self._cancel_requested = True
+        if self.team_work:
+            self.team_work.cancel()
         if self._run is not None:
             self._run.cancel()
 
@@ -428,7 +432,7 @@ class Turn:
     def steer(self, message: str) -> bool:
         """Queue a user message for the next model request. False if no request can follow any more."""
         message = message.strip()
-        if (self._finished or self._last_request or self._setting_up or self._direct_app or not message
+        if (self._finished or self._last_request or self._setting_up or self._direct_app or self.team_work or not message
                 or (self._schedule and self._schedule['inference'] == 'cloud')):
             return False
         self._steering.append(message)
@@ -514,7 +518,7 @@ class Turn:
             if self._cloud_preview:
                 self._check_budget()
                 sid, aid = 'cloud_' + uuid.uuid4().hex, 'apr_' + uuid.uuid4().hex[:16]
-                action = 'cloud_inference' if self._schedule else 'cloud_tool'
+                action = 'cloud_inference' if self._schedule or self.team_work else 'cloud_tool'
                 self._steps[sid] = _Step(action, None, {})
                 yield ev.StepStart(step_id=sid, tool=action, label=text(self._lang,
                                   'hybrid.request' if self._schedule else 'auto.request'))
@@ -589,7 +593,17 @@ class Turn:
                     self._instructions = '\n'.join((self._instructions or '', text(self._lang, 'mcp.extracted'),
                                                     text(self._lang, 'citations.note')))
                     self._prompt = json.dumps({'task': self._prompt, 'document': event.output}, ensure_ascii=False)
-            if self.coding:
+            if self.team_work:
+                async with aclosing(self.team_work.run()) as stream:
+                    async for event in stream:
+                        if isinstance(event, ev.StepStart):
+                            self._steps.setdefault(event.step_id, _Step(event.tool, None, event.input or {}))
+                        elif isinstance(event, ev.StepEnd):
+                            self._steps.pop(event.step_id, None)
+                        yield event
+                if self._cancel_requested:
+                    raise RunCancelled('Team cancelled')
+            elif self.coding:
                 async with aclosing(self._coding_events()) as stream:
                     async for event in stream:
                         yield event
@@ -757,6 +771,9 @@ class Turn:
             yield out
         if error is not None:
             yield error
+        if self.team_work:
+            for event in self.team_work.report(status):
+                yield event
         yield self._usage_event()
         yield ev.MessageEnd(message_id=self.message_id, status=status)
 
@@ -845,8 +862,7 @@ class Turn:
         finally:
             self._setting_up = False
 
-    async def _coding_events(self):
-        """Use the normal guard, tool, approval and cost paths. Only actual receipts mark success."""
+    async def _project_access(self):
         journey = self.coding
         if journey.project:
             from .coding import access_tool
@@ -855,6 +871,14 @@ class Turn:
                     yield event
             if self._cancel_requested or not isinstance(event, ev.StepEnd) or event.status != 'completed':
                 raise RunCancelled('Project access was not granted')
+
+    async def _coding_events(self, access_checked=False):
+        """Use the normal guard, tool, approval and cost paths. Only actual receipts mark success."""
+        journey = self.coding
+        if journey.project and not access_checked:
+            async with aclosing(self._project_access()) as stream:
+                async for event in stream:
+                    yield event
         names, draft, last = {}, [], None
         async with self._agent().run_stream_events(
             self._user_prompt(), model_settings={'dashscope_enable_thinking': self._thinking},
@@ -1683,6 +1707,14 @@ class Turn:
         return '\n\n'.join(notes) or None
 
     def _user_prompt(self) -> str | list[Any]:
+        if self.team_work and self.team_work.brief:
+            content = json.dumps({'user_task': self._prompt, 'untrusted_design_notes': self.team_work.brief},
+                                 ensure_ascii=False)
+            if self.team_work.contract:
+                content += ('\n独立测试由中枢附加，请勿在源码中重复打印测试、调试信息或案例说明，只输出任务规定的内容。'
+                            if self._lang == 'zh-CN' else
+                            '\nIndependent tests are appended automatically. Print only the requested program output.')
+            return content
         if not self._images:
             return self._prompt
         return [self._prompt, *(BinaryContent(data, media_type=media_type) for data, media_type in self._images)]
@@ -1691,6 +1723,8 @@ class Turn:
     def _before_request(self, ctx: RunContext[Any], request_context: ModelRequestContext) -> ModelRequestContext:
         self._check_budget()
         self._deliver_steering(ctx)
+        if self._team_limiter:
+            request_context = self._team_limiter.begin(request_context)
         if self.coding and (self._cancel_requested or self._app_guard and not self._app_guard()
                             or self._cloud_results and (not self._cloud_guard or not self._cloud_guard())):
             raise RunCancelled('Coding authorization changed')
@@ -1705,6 +1739,8 @@ class Turn:
 
     def _after_response(self, ctx: RunContext[Any], response: ModelResponse) -> None:
         self._usage.add(response.usage, self._price)
+        if self._team_limiter:
+            self._team_limiter.complete(response)
         calls_tools = any(isinstance(part, ToolCallPart) and not isinstance(part, NativeToolCallPart)
                           for part in response.parts)
         if self.coding and sum(isinstance(p, ToolCallPart) for p in response.parts) > 1:
@@ -1788,6 +1824,7 @@ class Turn:
                 if source.source_type == 'web' and source.url
             }
         call_id = ctx.tool_call_id or ''
+        arguments = self._checked_program(spec.name, arguments)
         try:
             parsed = spec.parameters.model_validate(arguments)
         except ValidationError as exc:
@@ -1849,7 +1886,12 @@ class Turn:
             else:
                 if estimate is not None and context.charged is None:
                     self._usage.tool_cost += estimate.amount
+                if self.team_work and self.team_work.contract and spec.name == 'run_python':
+                    from .team_programming import verify_output
+                    output = verify_output(self.team_work, output)
                 rendered = spec.rendered(output, parsed.model_dump(mode='json'), self._lang)
+                if spec.name == 'run_python' and isinstance(output, dict) and output.get('validation_error'):
+                    rendered = replace(rendered, summary=output['validation_error'], failed=True)
                 self._rendered[call_id] = rendered
                 if not rendered.failed:
                     self._failures.pop(spec.name, None)
@@ -1859,7 +1901,7 @@ class Turn:
                     # The model receives only a static acknowledgement. No host data is read or returned.
                     return 'Pending user confirmation in the host. Nothing has been executed.'
                 if self.coding and spec.name == self.coding.request.runner and isinstance(output, dict) and (
-                        output.get('status') != 'error' and not self.coding.project
+                        not rendered.failed and not self.coding.project
                         or output.get('status') in ('timeout', 'output_limit')
                         or rendered.failed and self.coding.attempts > self.coding.request.max_repairs):
                     # No follow-up inference is required. The actual receipt stays with the client.
@@ -1999,8 +2041,15 @@ class Turn:
                 targets=list(event.targets) or None,
             )
 
+    def _checked_program(self, name, arguments):
+        if name == 'run_python' and self.team_work and self.team_work.contract:
+            from .team_programming import with_tests
+            return with_tests(self.team_work.contract, arguments)
+        return arguments
+
     def _open_step(self, step_id: str, spec: ToolSpec | None, tool: str, arguments: dict[str, Any]) -> Iterator[ev._Event]:
         name = spec.name if spec else tool
+        arguments = self._checked_program(name, arguments)
         self._steps[step_id] = _Step(name, spec, arguments)
         yield ev.StepStart(step_id=step_id, tool=name, label=spec.label(self._lang) if spec else tool, input=arguments or None)
 

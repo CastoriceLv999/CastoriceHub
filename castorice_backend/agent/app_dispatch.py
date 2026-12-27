@@ -12,10 +12,11 @@ from pydantic import Field
 
 from . import host_tools, common_access as common
 from .coding import CodingRequest
+from .team_request import TeamOptions
 from .capabilities import APP_ACTIONS, SETUP_GRANT, hub_review
 from .mcp_tools import MCPTool
 from .md_protocol import StrictBody
-from .planning import validate_local
+from .planning import cloud_inference, validate_local
 from .tool_catalog import catalog
 
 
@@ -82,6 +83,7 @@ class AppPolicy:
     granted: frozenset[str] = frozenset()
     coding: CodingRequest | None = None
     coding_owner: str = ""
+    team: TeamOptions | None = None
 
     @staticmethod
     def describe(snapshot, route, grants):
@@ -92,7 +94,7 @@ class AppPolicy:
         ordinary = [t.name for t in snapshot.registry if not isinstance(t, MCPTool)
                     and (t.default or t.name in APP_ACTIONS) and not t.native]
         auto = sorted(set(ordinary) | {i.name for i in intents})
-        return {'version': 1, 'coding': 1, 'auto_tools': auto,
+        return {'version': 1, 'coding': 1, 'team_work': int(bool(validate_local(route) or cloud_inference(route))), 'auto_tools': auto,
                 'common_tools': [name for name in common.COMMON if name in auto],
                 'common_defaults': common.DEFAULTS in grants,
                 'semantic': enabled, 'mcp_setup': bool(SETUP_GRANT in grants and intents),

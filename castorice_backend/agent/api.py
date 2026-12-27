@@ -220,6 +220,8 @@ def agent_router(
         engine = await asyncio.to_thread(_load_engine)
         original, history = _split_messages(req.messages)
         coding = app_policy.coding if app_policy else None
+        requested_team = app_policy.team if app_policy else None
+        team_work = requested_team if requested_team and requested_team.mode != 'off' else None
         disabled = frozenset(disabled_skills())
         explicit, prompt = (library.invocation(original) if allowed is None and not compatibility
                             else ('', original))
@@ -263,10 +265,20 @@ def agent_router(
                 raise HTTPException(400, '所选面壁文本模型不支持图片，请切换为 MiniCPM-V')
         if mode is not None and not cloud_only and (mode not in ('local', 'hybrid') or not planning.validate_local(route)):
             raise HTTPException(400, agent_text(req.lang, 'auto.local_required'))
-        if cloud_only and req.team and not remote:
+        if (allowed is None and mb and cloud_only and not remote and not compatibility and not req.tools and
+                (req.team or team.requested(prompt))):
+            from .team_request import TeamOptions
+            if sources or attachments or explicit:
+                raise HTTPException(400, agent_text(req.lang, 'hybrid.text_team'))
+            team_work = TeamOptions(version=1, mode="on")
+            history = []
+        if team_work and (not (cloud_only or planning.validate_local(route))
+                         or (cloud_only and hybrid.PRIVATE.search(prompt))):
+            raise HTTPException(403, '团队请求需要可用的模型和允许的推理位置')
+        if cloud_only and req.team and not remote and not team_work:
             raise HTTPException(400, agent_text(req.lang, 'cloud.single'))
         group = None
-        if (not cloud_only or remote) and allowed is None and (req.team or (req.tools is None and team.requested(prompt))):
+        if not team_work and (not cloud_only or remote) and allowed is None and (req.team or (req.tools is None and team.requested(prompt))):
             if remote and (attachments or req.tools):
                 raise HTTPException(400, agent_text(req.lang, 'hybrid.text_team'))
             if req.team and req.tools is not None and not set(req.tools) <= TEAM_TOOLS:
@@ -298,6 +310,8 @@ def agent_router(
             if video_query(prompt) or official_account(prompt):
                 raise HTTPException(400, agent_text(req.lang, 'auto.offline'))
         selected_names = snapshot.browser_selection(req.tools) if audience == 'native' else None if automatic else req.tools
+        if team_work and not coding:
+            selected_names = []
         # A host with a visible surface owns its actions. Only select the separate Hub
         # window before dispatch, and only from the current grant-filtered snapshot.
         offered = set(channel.agreement.accepted) if channel else set()
@@ -440,7 +454,7 @@ def agent_router(
             tools = []
             history = []
         code_info = notice.message if notice else ''
-        if audience == 'native' and not explicit and (not attachments or req.current_files == []):
+        if not team_work and audience == 'native' and not explicit and (not attachments or req.current_files == []):
             code_info = library.answer(prompt, snapshot.available, req.lang, disabled)
             if not code_info and req.tools is None:
                 code_info = snapshot.answer(prompt, req.lang)
@@ -469,7 +483,7 @@ def agent_router(
         single_goal = group is not None and len(group[1]) == 1
         cloud_planning = (remote and not attachments and not hybrid.TOOL_TASK.search(prompt)
                           and (not req.tools or single_goal) and not explicit and not channel and not privileged)
-        if (not coding and not offer_actions and mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
+        if (not requested_team and not team_work and not coding and not offer_actions and mode and not use_browser and (not cloud_only or cloud_planning) and not privileged and not channel and not compatibility and not code_info and (not group or single_goal) and not images
                 and not (official_account(prompt) or video_query(prompt))
                 and not any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools)
                 and (single_goal or allowed is not None or req.tools is None or
@@ -485,7 +499,7 @@ def agent_router(
                                                  review['host'] if review else '', cloud.get('model', ''), current,
                                                  cloud_lead=cloud_planning)
         skills = None
-        if not coding and not compatibility and not code_info and not cloud_preview:
+        if not team_work and not coding and not compatibility and not code_info and not cloud_preview:
             skills = library.select(prompt, tools, req.lang, disabled, explicit=explicit,
                                     team=bool(group or coordination))
         if explicit and (not skills or not any(s.name == explicit for s in skills.matches)):
@@ -551,7 +565,7 @@ def agent_router(
             notes += '\n' + agent_text(req.lang, 'auto.boundary' if route.get('offline') else 'public.boundary')
         if cloud_only:
             notes += '\n' + agent_text(req.lang, 'cloud.boundary', destination=planning.disclosure(route)['execution']['destination'])
-            if remote and not code_info and not direct_app:
+            if (remote or team_work) and not code_info and not direct_app:
                 preview = {'prompt': prompt}
                 if history:
                     preview['history'] = history
@@ -572,6 +586,12 @@ def agent_router(
                 now = runtime('agent')
                 return planning.cloud_inference(now) and all(now.get(k) == route.get(k) for k in (
                     'connection', 'api_key', 'base_url', 'model', 'routing', 'tools_verified', 'allow_points'))
+        if team_work:
+            if (channel or group or attachments or sources or history or compatibility or
+                    (not coding and tools) or offer_actions or direct_app or code_info):
+                raise HTTPException(403, '团队模式只使用当前任务和独立授权的运行环境')
+            if cloud_only:
+                cloud_preview = team_work.disclosure(req.lang) + '\n' + cloud_preview
         pending_tools = {}
         if offer_actions and app_policy.request_access and app_policy.popup and app_policy.popup.chat:
             app_catalogue=center.application_tools()
@@ -613,6 +633,9 @@ def agent_router(
         if coding:
             from .coding import CodingSession
             turn.coding = CodingSession(coding)
+        if team_work:
+            from .team_work import TeamSession
+            turn.team_work = TeamSession(turn, team_work, roster, cloud_only)
         turn.requestable=pending_tools
         turn.granted=app_policy.granted if app_policy else frozenset()
         return turn, original, [item.file_id for item in attachments], route.get('model')
