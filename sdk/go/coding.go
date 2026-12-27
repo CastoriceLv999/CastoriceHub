@@ -108,8 +108,11 @@ func (cap Capabilities) PlanCoding(space, session, prompt string, opts CodingOpt
 // Recheck the mutable turn at submission, including for callers using Start.
 func (t Turn) validCoding() bool {
 	tool := t.Coding.tool()
-	return tool != "" && t.Dispatch == "explicit" && len(t.Tools) == 1 && t.Tools[0] == tool &&
-		len(t.Messages) == 1 && t.Messages[0].Role == "user" && strings.TrimSpace(t.Messages[0].Content) != "" &&
+	return tool != "" && len(t.Tools) == 1 && t.Tools[0] == tool && t.singleInstruction()
+}
+
+func (t Turn) singleInstruction() bool {
+	return t.Dispatch == "explicit" && len(t.Messages) == 1 && t.Messages[0].Role == "user" && strings.TrimSpace(t.Messages[0].Content) != "" &&
 		t.Host == nil && len(t.Context) == 0 && t.HistoryBudget == 0 && t.HistoryRounds == 0 &&
 		!t.Proposals && !t.BiliProposal && !t.RequestAccess && len(t.MediaTools) == 0 && t.LoginID == ""
 }

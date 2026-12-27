@@ -40,6 +40,7 @@ type Capabilities struct {
 		SessionReview  int              `json:"session_review"`
 		ChatReview     int              `json:"chat_review"`
 		Coding         int              `json:"coding"`
+		TeamWork       int              `json:"team_work"`
 		Languages      []CodingLanguage `json:"languages"`
 		IntentCatalog  json.RawMessage  `json:"intent_catalog"`
 	}
@@ -200,6 +201,7 @@ type Turn struct {
 	Language       string         `json:"lang"`
 	Host           *Binding       `json:"host,omitempty"`
 	Coding         *CodingOptions `json:"coding,omitempty"`
+	Team           *TeamOptions   `json:"team,omitempty"`
 }
 
 func (cap Capabilities) Plan(space, session, prompt, dispatch string, tools ...string) (Turn, error) {
@@ -304,7 +306,7 @@ func (c *Client) Start(ctx context.Context, t Turn, emit func(Event) error) erro
 	if !requestID.MatchString(t.ID) || !digestID.MatchString(t.Route) {
 		return ErrProtocol
 	}
-	if t.Coding != nil && !t.validCoding() {
+	if !t.validWorkflows() {
 		return ErrProtocol
 	}
 	return c.stream(ctx, "/turns", t, "", emit)

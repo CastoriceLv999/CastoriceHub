@@ -54,9 +54,10 @@ func (cap Capabilities) PlanChat(space, session, prompt string) (Turn, error) {
 
 // MarshalJSON preserves the difference between no tools and an unspecified
 // automatic scope for existing callers of Plan("auto") with no tools.
+// Active team analysis also requires an explicit empty array.
 func (t Turn) MarshalJSON() ([]byte, error) {
 	type wire Turn
-	if t.Dispatch == "auto" && len(t.Tools) == 0 && !t.explainMissing {
+	if len(t.Tools) == 0 && (t.teamEnabled() || (t.Dispatch == "auto" && !t.explainMissing)) {
 		return json.Marshal(struct {
 			wire
 			Tools []string `json:"tools"`

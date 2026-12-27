@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .tools import Source
 from .coding import CodingRequest
+from .team_request import TeamOptions
 
 MAX_BODY = 2 * 1024 * 1024
 MAX_TEXT = 128_000
@@ -82,6 +83,7 @@ class Binding(StrictBody):
 
 class MDRequest(StrictBody):
     coding: CodingRequest | None = None
+    team: TeamOptions | None = None
     request_id: RequestID
     route_id: Digest
     space_id: Identifier
@@ -106,6 +108,12 @@ class MDRequest(StrictBody):
 
     @model_validator(mode='after')
     def check_turn(self) -> Self:
+        if self.team and self.team.mode != 'off' and (
+                'tools' not in self.model_fields_set or
+                self.dispatch != 'explicit' or self.context or self.host or self.proposals or self.login_id
+                or self.history_rounds or self.history_budget or self.request_access or self.media_tools
+                or self.bili_proposal or len(self.messages) != 1 or self.tools and not self.coding):
+            raise ValueError('Team work requires a single explicit task without inherited context')
         if self.coding and (self.dispatch != 'explicit' or self.tools != [self.coding.runner]
                 or len(self.messages) != 1 or self.context or self.host or self.proposals or self.login_id
                 or self.history_rounds or self.history_budget or self.request_access or self.media_tools
