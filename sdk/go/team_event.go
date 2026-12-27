@@ -7,7 +7,7 @@ import (
 )
 
 // TeamPlan is the Hub's decision for this turn. A single strategy is a valid
-// outcome of automatic selection. Members counts workers.
+// outcome of automatic selection. Members is a plan, not a count of completed contributors.
 type TeamPlan struct {
 	Mode, Strategy, Reason, Location string
 	Members, Concurrency             int
@@ -15,10 +15,21 @@ type TeamPlan struct {
 	MaxTokens                        int `json:"max_tokens"`
 }
 
-// TeamBudget reports the aggregate spend and limits from team_budget.
+// TeamRevision is an informational update to an existing turn. The initiating
+// application should display the reason without resubmitting or approving a task.
+type TeamRevision struct {
+	Revision int
+	Reason   string
+}
+
+// TeamBudget reports aggregate spend, limits and the final outcome. On
+// adaptive routes, Members counts distinct workers started, Contributors
+// counts distinct workers with completed reports, and Revisions counts
+// changes of plan. Older Hubs leave the latter two fields at zero.
 type TeamBudget struct {
 	Status                      string
 	Calls, Members, Concurrency int
+	Contributors, Revisions     int
 	MaxCalls                    int `json:"max_calls"`
 	OutputTokens                int `json:"output_tokens"`
 	MaxTokens                   int `json:"max_tokens"`
@@ -40,6 +51,7 @@ type TeamMember struct {
 type TeamEvent struct {
 	CodingEvent
 	Plan      *TeamPlan
+	Revision  *TeamRevision
 	Budget    *TeamBudget
 	Member    *TeamMember
 	Progress  *float64
@@ -55,6 +67,11 @@ func (e Event) TeamEvent() TeamEvent {
 		var plan TeamPlan
 		if e.Type == "step.end" && json.Unmarshal(e.Output, &plan) == nil && plan.Strategy != "" {
 			out.Plan = &plan
+		}
+	case "team_revision":
+		var change TeamRevision
+		if e.Type == "step.end" && json.Unmarshal(e.Output, &change) == nil && change.Revision > 0 && change.Reason != "" {
+			out.Revision = &change
 		}
 	case "team_budget":
 		var budget TeamBudget

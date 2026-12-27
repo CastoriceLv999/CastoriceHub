@@ -1,5 +1,11 @@
 package hub
 
+// SupportsAdaptiveTeam reports whether this route supports adaptive planning.
+// A team_work-only Hub can still accept TeamOptions. No grant is implied.
+func (cap Capabilities) SupportsAdaptiveTeam() bool {
+	return cap.Dispatch.Version == 1 && cap.Dispatch.TeamWork == 1 && cap.Dispatch.AdaptiveTeam == 1
+}
+
 // TeamOptions configures a single turn. Select Mode explicitly. Zero numeric
 // fields in the planners and ConfigureTeam request the version 1 defaults.
 type TeamOptions struct {

@@ -772,6 +772,8 @@ class Turn:
         if error is not None:
             yield error
         if self.team_work:
+            if status == 'completed' and self.team_work.outcome:
+                status = {'declined': 'cancelled', 'failed': 'failed', 'completed': 'completed'}.get(self.team_work.outcome, 'incomplete')
             for event in self.team_work.report(status):
                 yield event
         yield self._usage_event()
@@ -1711,9 +1713,9 @@ class Turn:
             content = json.dumps({'user_task': self._prompt, 'untrusted_design_notes': self.team_work.brief},
                                  ensure_ascii=False)
             if self.team_work.contract:
-                content += ('\n独立测试由中枢附加，请勿在源码中重复打印测试、调试信息或案例说明，只输出任务规定的内容。'
+                content += ('\n中枢会附加独立输入检查。保留指定接口，只打印题目要求的结果，不要额外输出。'
                             if self._lang == 'zh-CN' else
-                            '\nIndependent tests are appended automatically. Print only the requested program output.')
+                            '\nThe host appends independent inputs. Keep the requested interface. Print only the requested output.')
             return content
         if not self._images:
             return self._prompt
@@ -1886,9 +1888,9 @@ class Turn:
             else:
                 if estimate is not None and context.charged is None:
                     self._usage.tool_cost += estimate.amount
-                if self.team_work and self.team_work.contract and spec.name == 'run_python':
-                    from .team_programming import verify_output
-                    output = verify_output(self.team_work, output)
+                if self.team_work and self.team_work.members and spec.name == 'run_python':
+                    from .team_checks import verify_output
+                    output = verify_output(self.team_work, output, parsed.code)
                 rendered = spec.rendered(output, parsed.model_dump(mode='json'), self._lang)
                 if spec.name == 'run_python' and isinstance(output, dict) and output.get('validation_error'):
                     rendered = replace(rendered, summary=output['validation_error'], failed=True)
@@ -2043,7 +2045,7 @@ class Turn:
 
     def _checked_program(self, name, arguments):
         if name == 'run_python' and self.team_work and self.team_work.contract:
-            from .team_programming import with_tests
+            from .team_checks import with_tests
             return with_tests(self.team_work.contract, arguments)
         return arguments
 

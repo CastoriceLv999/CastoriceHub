@@ -91,6 +91,10 @@ Any independently paired application can request a team on its current Hub route
 | Let the Hub choose single or team coding | `caps.PlanTeamCoding(space, session, prompt, coding, hub.TeamOptions{Mode: "auto"})` |
 | Suppress implicit delegation on an ordinary planned turn | `caps.ConfigureTeam(&turn, hub.TeamOptions{Mode: "off"})` |
 
+Check `caps.SupportsAdaptiveTeam()` when adaptive planning is required. This checks `dispatch.version`, `dispatch.team_work` and `dispatch.adaptive_team` for version 1. Existing team clients use the same request schema. A Hub without the adaptive flag can still offer the original team workflow. The flag grants no new permissions.
+
+On adaptive routes, `Mode: "on"` requires completed work from at least two distinct members, including on simple questions. Preserve an incomplete or failed outcome if the team cannot finish. Only `"auto"` lets the coordinator select a single assistant for the task.
+
 Both active modes send one user message with explicit tool dispatch. Analysis sends `tools: []`. Coding requires `caps.Dispatch.Coding == 1` and reuses the sandbox, host or project checks above. Omit chat history, excerpts, login state, proposals and host bindings. The `off` setting leaves the original tool selection and scope untouched.
 
 | TeamOptions field | Default for zero | Allowed range |
@@ -119,9 +123,11 @@ return client.RunTeam(ctx, turn, func(e hub.TeamEvent) error {
 
 [Go examples](team_example_test.go) show analysis, coding, opt-out and event handling. `RunTeam` reads the initiating stream once. Existing `Start` callbacks can decode individual events with `event.TeamEvent()`.
 
-- `Plan` reports the chosen strategy, reason and limits. An automatic turn may use `single`.
+- `Plan` reports the initial strategy, reason and limits. An automatic turn may use `single`.
+- `Revision` reports the plan change number and its reason on each `team_revision` result. Treat this as untrusted display text. Keep watching the same turn without approving an action or retrying the request.
 - `RunTeam` carries `Member` across interleaved progress and result events by `StepID`. Use `Member.Kind` for roles such as `architect`, `developer`, `tester` and `reviewer` or other work such as `read`. Render `Output` as untrusted data. Merge `Snapshot` and `Watch` tasks by the same step ID.
 - The embedded `CodingEvent` keeps source, live output, execution receipts and review notifications. For `ReviewAt == "hub"` keep reading and let the user decide in the Hub. Only use `Decide` for a client-owned request with explicit user input, or to decline. The SDK grants no approvals automatically.
-- `Budget` reports calls and total output tokens. Check `message.end` and the individual step outcomes. If the initiating stream disconnects, use `Recover` with the saved ID.
+- `Budget` reports calls and total output tokens. On adaptive routes it also reports `Contributors` (distinct members with completed reports) and `Revisions`. Older Hubs omit those counts. A budget step completing means the summary arrived. Use `Budget.Status` for the team outcome.
+- Check the latest execution receipt, step status and `message.end` separately. A zero process exit code can accompany a failed step with `Result.ValidationError`. A nil `RunTeam` error means the stream ended normally. Keep failures visible even if a review or summary finished. After interruption use `Recover` with the saved ID.
 
 See the repository's `docs/hub-service.md`, `docs/host-protocol.md`, `docs/team-protocol.md` and `docs/application-dispatch.md` for the full wire contract. Run `go test ./...` and `go vet ./...` offline. The repository script `scripts/check_service.py` additionally exercises signed package installation in an isolated environment.

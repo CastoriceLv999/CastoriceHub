@@ -72,15 +72,20 @@ func ExampleClient_RunTeam() {
 				return client.Decide(ctx, turn.ID, e.Event, false, "")
 			case e.Plan != nil:
 				fmt.Println(e.Plan.Strategy, e.Plan.Members, e.Plan.Reason)
+			case e.Revision != nil:
+				fmt.Println("Plan update", e.Revision.Revision, e.Revision.Reason)
 			case e.Member != nil:
 				fmt.Println(e.StepID, e.Member.AgentID, e.Member.Kind, e.Detail, e.Status)
 			case e.Result != nil:
-				fmt.Println(e.StepID, e.Result.Status)
+				fmt.Println(e.StepID, e.Status, e.Result.Status, e.Result.ValidationError)
 				if e.Result.ExitCode != nil {
 					fmt.Println("Exit code", *e.Result.ExitCode)
 				}
 			case e.Budget != nil:
 				fmt.Println(e.Budget.Status, e.Budget.Calls, e.Budget.OutputTokens)
+				if caps.SupportsAdaptiveTeam() {
+					fmt.Println("Contributors", e.Budget.Contributors, "Revisions", e.Budget.Revisions)
+				}
 			case e.Type == "text.delta":
 				fmt.Print(e.Text)
 			case e.Type == "message.end":

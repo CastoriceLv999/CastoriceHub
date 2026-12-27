@@ -7,8 +7,6 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import planning
-
 
 class TeamOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
@@ -41,20 +39,19 @@ def member_count(options: TeamOptions, prompt: str, coding: bool, calls: int) ->
         re.I,
     ):
         return 0
-    explicit = options.mode == "on" or re.search(
-        r"团队|多(?:个)?(?:智能体|\s*agents?)|协作|分工|并行|交叉[检复]|teamwork|multi[- ]agent", prompt, re.I
-    )
-    complexity = len(
-        set(
-            re.findall(
-                r"实现|算法|测试|验收|验证|审查|复核|检查|编写|调试|报错|修复|重构|多文件|分析|方案|对比|评估|风险|"
-                r"implement|test|review|debug|refactor|compare|analy[sz]e|risk",
-                prompt.lower(),
-            )
+    # Admission is a ceiling only. The coordinator decides how much of it to use.
+    if (
+        options.mode == "auto"
+        and not coding
+        and re.fullmatch(
+            r"(?:你好|嗨|谢谢|hello|hi|thanks)[!！。 .]*", prompt.strip(), re.I
         )
-    )
-    if not (explicit or complexity >= 2 or len(prompt) >= 600 or planning.candidate(prompt)):
+    ):
         return 0
-    desired = 4 if coding or complexity >= 4 or len(prompt) >= 1200 else 3
-    cap = min(options.max_members, calls - (0 if coding else 2), max(2, options.max_tokens // 1024))
-    return min(desired, cap) if cap >= 2 else 0
+    # Reserve a planning call and (for analysis) room for synthesis.
+    ceiling = min(
+        options.max_members,
+        calls - (1 if coding else 2),
+        max(2, options.max_tokens // 1024),
+    )
+    return max(0, ceiling) if ceiling >= 2 else 0
