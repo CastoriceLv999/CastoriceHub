@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import os
 import subprocess
 import threading
@@ -63,7 +64,7 @@ def _windows_job(process: subprocess.Popen):
     return lambda: close(job)
 
 
-def _run(command: Command, stop: threading.Event) -> dict:
+def _run(command: Command, stop: threading.Event, emit=None) -> dict:
     if command.source is not None and os.name != 'nt':
         raise OSError('Host execution requires Windows')
     if stop.is_set():
@@ -83,6 +84,8 @@ def _run(command: Command, stop: threading.Event) -> dict:
             while chunk := pipe.read(4096):
                 left = MAX_STREAM - len(buffer)
                 buffer.extend(chunk[:left])
+                if emit and left:
+                    emit('stdout' if buffer is output else 'stderr', chunk[:left])
                 if len(chunk) > left:
                     overflow.set()
                     break
@@ -132,22 +135,49 @@ def _run(command: Command, stop: threading.Event) -> dict:
             'status': reason or ('error' if process.returncode else 'ok')}
 
 
-async def execute(command: Command) -> dict:
+async def execute(command: Command, progress=None) -> dict:
     """No unbounded queue of pending runs. Cancellation also signals the process supervisor."""
     stop = threading.Event()
+
+    # Coalesce on the event loop. Pipe readers never call async APIs and can
+    # never retain more than the per-stream output budget, even on slow clients.
+    guard = threading.Lock()
+    pending = {'stdout': bytearray(), 'stderr': bytearray()}
+    decoders = {stream: codecs.getincrementaldecoder('utf8')('replace') for stream in pending}
+
+    def emit(stream, chunk):
+        with guard:
+            pending[stream].extend(chunk)
+
+    async def flush(final=False):
+        for stream, decoder in decoders.items():
+            with guard:
+                buf = bytes(pending[stream])
+                pending[stream].clear()
+            chunk = decoder.decode(buf, final=final)
+            if not command.source and stream == 'stderr':
+                # Monty encodes the final expression and timing here.
+                continue
+            for pos in range(0, len(chunk), 1024):
+                await progress(detail=stream + ' · ' + chunk[pos:pos + 1024])
 
     def supervise():
         if not _SLOTS.acquire(blocking=False):
             raise BlockingIOError
         try:
-            return _run(command, stop)
+            return _run(command, stop, emit if progress else None)
         finally:
             _SLOTS.release()
 
     task = asyncio.create_task(asyncio.to_thread(supervise))
     try:
+        if progress:
+            while not task.done():
+                await asyncio.wait([task], timeout=.08)
+                await flush()
+            await flush(final=True)
         return await asyncio.shield(task)
-    except asyncio.CancelledError:
+    except BaseException:
         stop.set()
         await asyncio.gather(task, return_exceptions=True)
         raise

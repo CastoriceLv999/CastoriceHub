@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 import zipfile
@@ -80,11 +81,20 @@ def target(archive, version, edition):
                 expanded_bytes=expanded, sha256=digest, manifest_sha256=sha(raw))
 
 
+def release_channel(version):
+    number = r'(?:0|[1-9][0-9]{0,5})'
+    parsed = re.fullmatch(rf'{number}\.{number}\.{number}(-preview\.[1-9][0-9]{{0,5}})?', version)
+    if not parsed:
+        raise ValueError('Expected x.y.z or x.y.z-preview.N')
+    return 'preview' if parsed[1] else 'stable'
+
+
 def sign(folder, version, private, now=None):
+    channel = release_channel(version)
     now = int(time.time()) if now is None else now
     targets = [target(folder / f'CastoriceHub-{version}-{edition}-win-x64.zip', version, edition)
                for edition in ('Lite', 'Full')]
-    data = dict(schema=1, service='castorice-agent', channel='stable', platform='windows-x64',
+    data = dict(schema=1, service='castorice-agent', channel=channel, platform='windows-x64',
                 version=version, protocol_min=1, protocol_max=1, published=now, expires=now + 90*86400,
                 key_id=sha(private.public_key().public_bytes_raw()), targets=targets)
     raw = (json.dumps(data, indent=2, sort_keys=True) + '\n').encode()
@@ -98,29 +108,42 @@ def sign(folder, version, private, now=None):
     print('Signed', version, 'editions:', len(targets), 'public key id:', data['key_id'])
 
 
+def verify(folder, version, public):
+    channel = release_channel(version)
+    raw = (folder / 'index.json').read_bytes()
+    public.verify(base64.b64decode((folder / 'index.json.sig').read_bytes(), validate=True), DOMAIN + raw)
+    meta = json.loads(raw)
+    if (meta['schema'] != 1 or meta['service'] != 'castorice-agent' or meta['platform'] != 'windows-x64'
+            or meta['protocol_min'] != 1 or meta['protocol_max'] < 1
+            or meta['key_id'] != sha(public.public_bytes_raw())
+            or meta['version'] != version or meta['channel'] != channel
+            or not 0 < meta['published'] <= time.time() < meta['expires'] <= meta['published'] + 90 * 86400):
+        raise ValueError('Wrong release identity, channel or validity period')
+    expected = [target(folder / f'CastoriceHub-{version}-{edition}-win-x64.zip', version, edition)
+                for edition in ('Lite', 'Full')]
+    if meta['targets'] != expected:
+        raise ValueError('Package verification failed')
+    print('Release signature and both file inventories verified.')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['init', 'sign', 'verify'])
+    parser.add_argument('--directory', type=Path, help='Verify an existing release directory without signing it.')
     args = parser.parse_args()
+    if args.directory is not None and args.action != 'verify':
+        parser.error('--directory applies to verify only')
     if args.action == 'init':
         print('DPAPI identity ready. Public key id:', sha(key(True).public_key().public_bytes_raw()))
         return
     from package_hub import BUILD, VERSION
-    folder = BUILD / 'releases' / VERSION
+    release_channel(VERSION)
+    folder = args.directory or BUILD / 'releases' / VERSION
     if args.action == 'sign':
         sign(folder, VERSION, key())
     else:
         pub = Ed25519PublicKey.from_public_bytes(bytes.fromhex(PUBLIC.read_text('ascii')))
-        raw = (folder / 'index.json').read_bytes()
-        pub.verify(base64.b64decode((folder / 'index.json.sig').read_bytes(), validate=True), DOMAIN + raw)
-        meta = json.loads(raw)
-        if not meta['published'] <= time.time() <= meta['expires'] or meta['version'] != VERSION:
-            raise ValueError('Index expired or wrong version')
-        expected = [target(folder / f'CastoriceHub-{VERSION}-{edition}-win-x64.zip', VERSION, edition)
-                    for edition in ('Lite', 'Full')]
-        if meta['targets'] != expected:
-            raise ValueError('Package verification failed')
-        print('Release signature and both file inventories verified.')
+        verify(folder, VERSION, pub)
 
 
 if __name__ == '__main__':

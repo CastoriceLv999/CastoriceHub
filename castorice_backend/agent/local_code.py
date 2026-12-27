@@ -89,7 +89,7 @@ def _environment(host: bool) -> dict[str, str]:
 
 async def _execute(context: ToolContext, command: Command) -> dict:
     try:
-        return await execute(command)
+        return await execute(command, progress=context.progress)
     except BlockingIOError:
         raise ToolError(text(context.lang, 'code.busy')) from None
     except (OSError, subprocess.SubprocessError, ValueError):

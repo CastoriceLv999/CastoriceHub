@@ -27,17 +27,17 @@ func TestLimitsAndTrustedCatalog(t *testing.T) {
 	}
 	b, _ := json.Marshal(m)
 	sig := []byte(base64.StdEncoding.EncodeToString(ed25519.Sign(key, append([]byte("CastoriceHub.release.v1\x00"), b...))))
-	if _, e := verify(b, sig, pub, 150); e != nil {
+	if _, e := verify(b, sig, pub, 150, false); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := verify(b, sig, pub, 501); e == nil {
+	if _, e := verify(b, sig, pub, 501, false); e == nil {
 		t.Fatal("expired")
 	}
 	if _, e := VerifyRelease(b, sig); e == nil {
 		t.Fatal("untrusted signer")
 	}
 	b[11] ^= 1
-	if _, e := verify(b, sig, pub, 150); e == nil {
+	if _, e := verify(b, sig, pub, 150, false); e == nil {
 		t.Fatal("modified catalog")
 	}
 	for _, name := range []string{"../x", "a/../x", "C:/x", "a\\b", "web//a", "/absolute", "dir./payload"} {
@@ -140,11 +140,19 @@ func TestInstallSignedPackages(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
-	r, e := OpenRelease(dir)
+	preview := os.Getenv("CASTORICE_TEST_CHANNEL") == "preview"
+	open := OpenRelease
+	if preview {
+		open = OpenPreviewRelease
+	}
+	r, e := open(dir)
 	if e != nil {
 		t.Fatal(e)
 	}
-	s := Store{Dir: t.TempDir()}
+	if expected := os.Getenv("CASTORICE_TEST_VERSION"); expected != "" && r.Version() != expected {
+		t.Fatal("unexpected release", r.Version())
+	}
+	s := Store{Dir: t.TempDir(), Preview: preview}
 	install := func(edition string) Installation {
 		asset, e := r.Target(edition)
 		if e != nil {

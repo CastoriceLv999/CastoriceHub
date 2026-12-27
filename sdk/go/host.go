@@ -27,7 +27,7 @@ type Host struct {
 }
 
 func (c *Client) Negotiate(ctx context.Context, t *Turn, h Host) error {
-	if t == nil || h.Current == nil || len(h.Handlers) == 0 {
+	if t == nil || t.Coding != nil || h.Current == nil || len(h.Handlers) == 0 {
 		return ErrProtocol
 	}
 	scope := h.Current()

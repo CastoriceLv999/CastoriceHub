@@ -25,6 +25,7 @@ Import it as `hub "github.com/CastoriceLv999/CastoriceHub/sdk/go"`. Use applicat
 - For local installation provide the release directory containing `index.json`, `index.json.sig` and the chosen ZIP. Only one edition is needed. Studio can obtain signed metadata automatically. A standalone ZIP alone does not authenticate its publisher.
 - The SDK verifies Ed25519 over the exact index bytes with the domain prefix `CastoriceHub.release.v1` and one NUL byte. Verify the ZIP length, digest, extracted byte total, safe paths and the signed digest of `hub.json`. The manifest lists SHA-256 for every remaining member. The verified entry point is always `CastoriceHub.exe`.
 - Use `OpenRelease`, `Target`, then `Store.Install`. Online, use `FetchRelease` and `Store.Update` with the selected channel's trusted HTTPS directory. `Store.Monitor` checks signed metadata at an interval, e.g. every six hours. The host schedules any installation. The SDK never switches editions on a timer. Cancel via the context. Studio can manage its own resumable download and pass a complete file to Install.
+- The default `VerifyRelease`, `OpenRelease`, `FetchRelease` and `Store` accept the stable channel only. To opt in to signed previews use `VerifyPreviewRelease`, `OpenPreviewRelease` or `FetchPreviewRelease` with `Store{Dir: previewDir, Preview: true}`. Use separate directories for the two channels. The index channel and version suffix must agree. A preview number is compared numerically.
 - `Store.Current` verifies the installed files again. `Store.Wake` starts an installed hub using managed ownership. Discover an existing independent service first. Never run a path supplied by model output, discovery or a third-party manifest. Stop maintaining the caller's lease before upgrading. Close any hub management tabs and allow their presence to expire. Busy or manually owned hubs return `ErrBusy`.
 - Installations stage side by side. Activation checks the running version and edition before switching the pointer. A failed startup attempts to restart the old installation. `Store.Rollback` selects the previous verified directory only on explicit request. The download freshness watermark stays in place. Existing installs are allowed to run if their historical index expires. Automatic downloads require a current index. Version rollback applies to binaries, never to user data or database migrations.
 - Disabling the Studio extension should release its lease. `Store.Uninstall` is a separate explicit shared uninstall. It verifies managed installation directories and requires an idle managed hub. Preserve unrelated files, other applications' credentials and the hub data directory. Incomplete or modified install directories may require owner review. If a launcher is forcibly killed while changing versions, inspect the store before clearing a stale `.changing` directory.
@@ -45,5 +46,39 @@ Import it as `hub "github.com/CastoriceLv999/CastoriceHub/sdk/go"`. Use applicat
 - Use `Decide` only on a valid `approval.required` after explicit user review. For `review_at=hub` keep reading, notify the user and offer to open the clients page. Never call the owner settings endpoints as the plugin.
 - For Studio-provided operations, build `Host` with a scope/revision reader and explicit reviewed handlers. Use `Negotiate` and `RunHost` instead of Start. Each handler validates the claimed argument schema and checks the target on the UI thread before executing it. A handler failure is reported as an uncertain outcome and is never automatically replayed.
 - Read `Team` and cache `Avatar` by ID and digest. `Snapshot` restores existing task nodes. `Watch` follows the original request on a separate connection. Apply snapshots by replacement and task updates by node ID. Pass the last applied cursor on reconnect. A terminal snapshot also ends observation.
+
+## Coding in a paired application
+
+Refresh `client.Capabilities(ctx)` and check `caps.Dispatch.Coding == 1`. Older Hubs can keep using their existing chat and explicit tool flows. Keep automatic selection on `PlanCommon` or `Plan(..., "auto", tools...)`. The common grants stay unchanged.
+
+| Mode | Required pairing grants | Options |
+| --- | --- | --- |
+| `sandbox` | `run_python` | Isolated Python only. Omit `Language` or set it to `"python"`. |
+| `host` | `run_host_code` | Choose a runtime from `caps.Dispatch.Languages` where `Available()` is true. Each run uses the user's Windows permissions after Hub review. |
+| `project` | `run_host_code`, `list_folder` and `read_file` | Choose an available host language and pass the existing absolute local folder the user selected as `ProjectRoot`. The folder sets the working directory. Host code retains Windows account permissions. |
+
+With a connected client and a maintained lease, plan and submit one instruction on a worker thread. The application supplies `saveID` for durable recovery and `render` for events.
+
+```go
+turn, err := caps.PlanCoding(space, session, prompt, hub.CodingOptions{
+    Mode: "project", Language: "go", ProjectRoot: selectedFolder,
+})
+if err != nil {
+    return err
+}
+if err := saveID(turn.ID); err != nil {
+    return err
+}
+return client.RunCoding(ctx, turn, func(e hub.CodingEvent) error {
+    return render(e)
+})
+```
+
+[Working Go examples](coding_example_test.go) cover sandbox and host execution. `MaxRepairs` defaults to two. To disable repairs, pass `&n` with `n := 0`. The Hub issues a new step for each attempt within the same turn. Never repeat the POST after a transport error. Recover using the saved ID.
+
+- `PlanCoding` sends one user message and one explicit runner. Keep history, document context, negotiated host actions, proposals and login state out of this turn. Project operations are managed by the Hub.
+- `RunCoding` preserves the original event stream. Existing `Start` callbacks can call `event.CodingEvent()`. Use `StepID` to group `Source.Code`, live `Stream` and `Chunk` hints and the final `Result`. Render output as untrusted text. Replace the live preview with `Result.Stdout` and `Result.Stderr`. `Result.ExitCode` is optional. Check `Result.Status` and the step status separately from the overall `message.end`. A declined or interrupted operation may have no result.
+- For project steps, `Result.Action` identifies reads, searches, Git status or diffs, patches and undo. Check `Truncated` before treating a listing or file as complete. For a partial read, `NextStart` and `NextColumn` locate the remaining text. Show `Files` and `UndoAvailable` after edits. Only request undo on the user's explicit instruction in the same project and session.
+- For `ReviewAt == "hub"`, keep reading while the user reviews in the Hub. An application implementing [in-chat review](../../docs/chat-review.md) can opt in before sending and pass `e.Event` to `PlaceReview`. Use `Decide` only for an actual client-owned `approval.required` after user review. Never execute code or apply patches from the event payload.
 
 See the repository's `docs/hub-service.md`, `docs/host-protocol.md`, `docs/team-protocol.md` and `docs/application-dispatch.md` for the full wire contract. Run `go test ./...` and `go vet ./...` offline. The repository script `scripts/check_service.py` additionally exercises signed package installation in an isolated environment.

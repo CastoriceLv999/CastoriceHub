@@ -26,7 +26,18 @@ import (
 var pinned string
 var ErrUntrusted = errors.New("untrusted or incompatible hub release")
 var ErrBusy = errors.New("shared hub in use")
-var versionPattern = regexp.MustCompile("^(0|[1-9][0-9]{0,5})[.](0|[1-9][0-9]{0,5})[.](0|[1-9][0-9]{0,5})$")
+
+const versionCore = "(?:0|[1-9][0-9]{0,5})(?:[.](?:0|[1-9][0-9]{0,5})){2}"
+
+var versionPattern = regexp.MustCompile("^" + versionCore + "$")
+var previewPattern = regexp.MustCompile("^" + versionCore + "-preview[.][1-9][0-9]{0,5}$")
+
+func versionAllowed(version string, preview bool) bool {
+	if preview {
+		return previewPattern.MatchString(version)
+	}
+	return versionPattern.MatchString(version)
+}
 
 const maxArchive = 256 << 20
 const maxExpanded = 512 << 20
@@ -63,7 +74,11 @@ func (r *Release) Target(edition string) (Target, error) {
 }
 func digest(b []byte) string          { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 func signatureKey() ed25519.PublicKey { v, _ := hex.DecodeString(strings.TrimSpace(pinned)); return v }
-func verify(raw, sig []byte, pub ed25519.PublicKey, now int64) (*Release, error) {
+func verify(raw, sig []byte, pub ed25519.PublicKey, now int64, preview bool) (*Release, error) {
+	channel := "stable"
+	if preview {
+		channel = "preview"
+	}
 	if len(raw) > maxIndex || len(sig) > 256 || len(pub) != ed25519.PublicKeySize {
 		return nil, ErrUntrusted
 	}
@@ -72,7 +87,7 @@ func verify(raw, sig []byte, pub ed25519.PublicKey, now int64) (*Release, error)
 		return nil, ErrUntrusted
 	}
 	var m index
-	if json.Unmarshal(raw, &m) != nil || m.Schema != 1 || m.Service != "castorice-agent" || m.Platform != "windows-x64" || m.Channel != "stable" || m.KeyID != digest(pub) || !versionPattern.MatchString(m.Version) || m.Min != 1 || m.Max < 1 || len(m.Targets) != 2 {
+	if json.Unmarshal(raw, &m) != nil || m.Schema != 1 || m.Service != "castorice-agent" || m.Platform != "windows-x64" || m.Channel != channel || m.KeyID != digest(pub) || !versionAllowed(m.Version, preview) || m.Min != 1 || m.Max < 1 || len(m.Targets) != 2 {
 		return nil, ErrUntrusted
 	}
 	if now > 0 && (m.Published > now+300 || m.Expires <= now || m.Expires <= m.Published || m.Expires-m.Published > 90*86400) {
@@ -89,9 +104,14 @@ func verify(raw, sig []byte, pub ed25519.PublicKey, now int64) (*Release, error)
 	return &Release{m, append([]byte(nil), raw...), append([]byte(nil), sig...)}, nil
 }
 
-// VerifyRelease uses only the embedded publisher public key.
+// VerifyRelease accepts stable releases signed by the embedded publisher only.
 func VerifyRelease(raw, sig []byte) (*Release, error) {
-	return verify(raw, sig, signatureKey(), time.Now().Unix())
+	return verify(raw, sig, signatureKey(), time.Now().Unix(), false)
+}
+
+// VerifyPreviewRelease requires both a signed preview channel and an x.y.z-preview.N version.
+func VerifyPreviewRelease(raw, sig []byte) (*Release, error) {
+	return verify(raw, sig, signatureKey(), time.Now().Unix(), true)
 }
 func limited(r io.Reader, n int64) ([]byte, error) {
 	b, e := io.ReadAll(io.LimitReader(r, n+1))
@@ -111,7 +131,7 @@ func read(path string, n int64) ([]byte, error) {
 	defer f.Close()
 	return limited(f, n)
 }
-func releaseFiles(dir string, now int64) (*Release, error) {
+func releaseFiles(dir string, now int64, preview bool) (*Release, error) {
 	b, e := read(filepath.Join(dir, "index.json"), maxIndex)
 	if e != nil {
 		return nil, e
@@ -120,9 +140,14 @@ func releaseFiles(dir string, now int64) (*Release, error) {
 	if e != nil {
 		return nil, e
 	}
-	return verify(b, sig, signatureKey(), now)
+	return verify(b, sig, signatureKey(), now, preview)
 }
-func OpenRelease(dir string) (*Release, error) { return releaseFiles(dir, time.Now().Unix()) }
+func OpenRelease(dir string) (*Release, error) { return releaseFiles(dir, time.Now().Unix(), false) }
+
+// OpenPreviewRelease verifies a local preview index using the pinned publisher.
+func OpenPreviewRelease(dir string) (*Release, error) {
+	return releaseFiles(dir, time.Now().Unix(), true)
+}
 func fetch(ctx context.Context, base, name string) (*http.Response, error) {
 	u, e := url.Parse(base)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -152,6 +177,15 @@ func fetch(ctx context.Context, base, name string) (*http.Response, error) {
 	return res, nil
 }
 func FetchRelease(ctx context.Context, base string) (*Release, error) {
+	return fetchRelease(ctx, base, false)
+}
+
+// FetchPreviewRelease reads a preview index from the caller's trusted HTTPS base.
+func FetchPreviewRelease(ctx context.Context, base string) (*Release, error) {
+	return fetchRelease(ctx, base, true)
+}
+
+func fetchRelease(ctx context.Context, base string, preview bool) (*Release, error) {
 	var data [][]byte
 	for _, name := range []string{"index.json", "index.json.sig"} {
 		res, e := fetch(ctx, base, name)
@@ -165,7 +199,7 @@ func FetchRelease(ctx context.Context, base string) (*Release, error) {
 		}
 		data = append(data, raw)
 	}
-	return VerifyRelease(data[0], data[1])
+	return verify(data[0], data[1], signatureKey(), time.Now().Unix(), preview)
 }
 
 type manifest struct {
@@ -307,13 +341,19 @@ func extract(ctx context.Context, archive *os.File, t Target, version, output st
 	return nil
 }
 func compareVersion(a, b string) int {
-	var x, y [3]int
+	var x, y [4]int
 	for k, s := range []string{a, b} {
 		dst := &x
 		if k == 1 {
 			dst = &y
 		}
-		fmt.Sscanf(s, "%d.%d.%d", &dst[0], &dst[1], &dst[2])
+		core, suffix, preview := strings.Cut(s, "-preview.")
+		fmt.Sscanf(core, "%d.%d.%d", &dst[0], &dst[1], &dst[2])
+		if preview {
+			fmt.Sscanf(suffix, "%d", &dst[3])
+		} else {
+			dst[3] = 1_000_000 // A final release follows all six-digit preview numbers.
+		}
 	}
 	for i := range x {
 		if x[i] != y[i] {

@@ -28,18 +28,20 @@ type Capabilities struct {
 	}
 	Dispatch struct {
 		Version        int
-		Auto           []string        `json:"auto_tools"`
-		Common         []string        `json:"common_tools"`
-		CommonDefaults bool            `json:"common_defaults"`
-		NativeReview   int             `json:"native_review"`
-		InlineReview   int             `json:"inline_review"`
-		Proposals      int             `json:"proposals"`
-		BiliProposal   int             `json:"bili_proposal"`
-		MediaTools     []string        `json:"media_tools"`
-		RequestAccess  int             `json:"request_access"`
-		SessionReview  int             `json:"session_review"`
-		ChatReview     int             `json:"chat_review"`
-		IntentCatalog  json.RawMessage `json:"intent_catalog"`
+		Auto           []string         `json:"auto_tools"`
+		Common         []string         `json:"common_tools"`
+		CommonDefaults bool             `json:"common_defaults"`
+		NativeReview   int              `json:"native_review"`
+		InlineReview   int              `json:"inline_review"`
+		Proposals      int              `json:"proposals"`
+		BiliProposal   int              `json:"bili_proposal"`
+		MediaTools     []string         `json:"media_tools"`
+		RequestAccess  int              `json:"request_access"`
+		SessionReview  int              `json:"session_review"`
+		ChatReview     int              `json:"chat_review"`
+		Coding         int              `json:"coding"`
+		Languages      []CodingLanguage `json:"languages"`
+		IntentCatalog  json.RawMessage  `json:"intent_catalog"`
 	}
 	ToolInfo map[string]json.RawMessage `json:"tool_info"`
 	Service  struct{ Version int }      `json:"service_protocol"`
@@ -186,17 +188,18 @@ type Turn struct {
 	OwnerWindow    uint64   `json:"owner_window,omitempty"`
 	ReviewSurface  string   `json:"review_surface,omitempty"`
 	explainMissing bool
-	ID             string    `json:"request_id"`
-	Route          string    `json:"route_id"`
-	Space          string    `json:"space_id"`
-	Session        string    `json:"session_id"`
-	Dispatch       string    `json:"dispatch,omitempty"`
-	Tools          []string  `json:"tools,omitempty"`
-	Messages       []Message `json:"messages"`
-	Context        []Excerpt `json:"context,omitempty"`
-	Thinking       bool      `json:"thinking"`
-	Language       string    `json:"lang"`
-	Host           *Binding  `json:"host,omitempty"`
+	ID             string         `json:"request_id"`
+	Route          string         `json:"route_id"`
+	Space          string         `json:"space_id"`
+	Session        string         `json:"session_id"`
+	Dispatch       string         `json:"dispatch,omitempty"`
+	Tools          []string       `json:"tools,omitempty"`
+	Messages       []Message      `json:"messages"`
+	Context        []Excerpt      `json:"context,omitempty"`
+	Thinking       bool           `json:"thinking"`
+	Language       string         `json:"lang"`
+	Host           *Binding       `json:"host,omitempty"`
+	Coding         *CodingOptions `json:"coding,omitempty"`
 }
 
 func (cap Capabilities) Plan(space, session, prompt, dispatch string, tools ...string) (Turn, error) {
@@ -266,15 +269,17 @@ func (c *Client) stream(ctx context.Context, path string, body any, cursor strin
 		if json.Unmarshal([]byte(val), &event) != nil || event.Type == "" {
 			return ErrProtocol
 		}
-		// step.end carries only step_id on the wire. Attach the name from
+		// Progress and end carry only step_id. Attach the tool name from
 		// the matching start for SDK consumers, keeping Raw unchanged.
 		if event.StepID != "" {
 			switch event.Type {
 			case "step.start":
 				steps[event.StepID] = event.Tool
-			case "step.end":
+			case "step.progress", "step.end":
 				event.Tool = steps[event.StepID]
-				delete(steps, event.StepID)
+				if event.Type == "step.end" {
+					delete(steps, event.StepID)
+				}
 			}
 		}
 		event.Raw = json.RawMessage(val)
@@ -299,6 +304,9 @@ func (c *Client) Start(ctx context.Context, t Turn, emit func(Event) error) erro
 	if !requestID.MatchString(t.ID) || !digestID.MatchString(t.Route) {
 		return ErrProtocol
 	}
+	if t.Coding != nil && !t.validCoding() {
+		return ErrProtocol
+	}
 	return c.stream(ctx, "/turns", t, "", emit)
 }
 func (c *Client) control(ctx context.Context, id, path string, body, out any) error {
@@ -321,7 +329,7 @@ func (c *Client) Steer(ctx context.Context, id, text string) (bool, error) {
 	return result.Queued, e
 }
 func (c *Client) Decide(ctx context.Context, id string, event Event, approve bool, scope string) error {
-	if event.Type != "approval.required" || event.ReviewAt == "hub" || !identifier.MatchString(event.ApprovalID) {
+	if event.Type != "approval.required" || event.ReviewAt == "hub" || projectTool(event.Tool) || !identifier.MatchString(event.ApprovalID) {
 		return ErrProtocol
 	}
 	v := map[string]any{"approved": approve}

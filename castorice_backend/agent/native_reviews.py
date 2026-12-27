@@ -145,7 +145,9 @@ class Review:
                     bool(self.remember_key and 'always' in (event.choices or ())),self.provisional)
 
     def action_card(self,event):
-        title=LABELS.get(event.tool,{'run_host_code':'执行本机代码','mcp_setup':'配置 MCP 服务'}.get(event.tool,'调用工具'))
+        title=LABELS.get(event.tool,{'run_host_code':'执行本机代码','mcp_setup':'配置 MCP 服务',
+                                     'code_project_read':'读取项目','code_project_patch':'确认项目变更',
+                                     'code_project_undo':'撤销项目变更'}.get(event.tool,'调用工具'))
         summary=event.arguments_summary or event.tool
         if getattr(event,'cost_estimate',None):
             summary=f'预计费用 {event.cost_estimate.amount} {event.cost_estimate.currency}\n'+summary
