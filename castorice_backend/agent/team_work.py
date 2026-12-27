@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import random
 import uuid
 from contextlib import aclosing
 from dataclasses import replace
@@ -38,7 +37,11 @@ class RequestGate:
         self.held = cap
         return replace(
             ctx,
-            model_settings={**(ctx.model_settings or {}), "max_tokens": cap, "dashscope_enable_thinking": False},
+            model_settings={
+                **(ctx.model_settings or {}),
+                "max_tokens": cap,
+                "dashscope_enable_thinking": False,
+            },
         )
 
     def complete(self, response):
@@ -62,19 +65,28 @@ class TeamSession:
         self.location = "cloud" if cloud else "local"
         self.max_calls = min(options.max_calls, turn._limits.max_steps)
         self.max_tokens = options.max_tokens
-        self.members = member_count(options, self.question, turn.coding is not None, self.max_calls)
-        self.names = random.SystemRandom().sample(MEMBERS, self.members)
+        self.members = member_count(
+            options, self.question, turn.coding is not None, self.max_calls
+        )
+        self.names = MEMBERS[: self.members]
         self.lanes = min(
-            options.concurrency, max(1, self.members), (turn._schedule or {}).get("concurrency", 2) or 1
+            options.concurrency,
+            max(1, self.members),
+            (turn._schedule or {}).get("concurrency", 2) or 1,
         )
         self._pool = roster._remote if cloud else roster._inference
         self._slots = asyncio.Semaphore(self.lanes)
         self.calls = self.reserved = self.spent = 0
         self.launched = set()
         self.active = set()
-        self.strategy = "single" if not self.members else "coding" if turn.coding else "analysis"
+        self.strategy = (
+            "single" if not self.members else "coding" if turn.coding else "analysis"
+        )
         self.outcome = ""
         self.contract = None
+        self.probe = {}
+        self.revisions = 0
+        self.completed_agents = set()
         self.brief = ""
 
     @property
@@ -107,7 +119,11 @@ class TeamSession:
             or t._app_guard
             and not t._app_guard()
             or t._cloud_results
-            and (not t._cloud_guard or not t._cloud_guard() or t._tool_state.get("cloud.withheld"))
+            and (
+                not t._cloud_guard
+                or not t._cloud_guard()
+                or t._tool_state.get("cloud.withheld")
+            )
         ):
             raise RunCancelled("Team consent changed")
 
@@ -155,18 +171,60 @@ class TeamSession:
         finally:
             self.active.discard(task)
 
+    def assign(self, role, occupied=()):
+        # Stable actors for an unchanged plan. An extra pass may reuse an actor.
+        priority = {
+            "developer": 0,
+            "reviewer": 1,
+            "architect": 2,
+            "tester": 3,
+            "compute": 0,
+            "read": 1,
+            "verify": 2,
+        }.get(role, 0)
+        n = priority % len(self.names)
+        pool = self.names[n:] + self.names[:n]
+        return next((name for name in pool if name not in occupied), pool[0])
+
+    def revise(self, reason):
+        self.guard()
+        self.revisions += 1
+        sid = "team_revision_" + uuid.uuid4().hex
+        message = " ".join(str(reason).split())[:360]
+        yield ev.StepStart(
+            step_id=sid,
+            tool="team_revision",
+            label="更新分工" if self.lang == "zh-CN" else "Plan update",
+        )
+        yield ev.StepEnd(
+            step_id=sid,
+            status="completed",
+            summary=message,
+            output=dict(reason=message, revision=self.revisions),
+        )
+
     def plan(self):
         en = self.lang == "en-US"
         if self.members:
             why = (
                 ("Team explicitly selected." if en else "已按本轮选择启用团队。")
                 if self.options.mode == "on"
-                else ("Multiple stages need independent work." if en else "任务包含多个环节，已安排分工。")
+                else (
+                    "The coordinator is assessing the task."
+                    if en
+                    else "遐蝶正在评估任务。"
+                )
             )
         else:
-            why = "Using a single assistant for this turn." if en else "本轮无需分工，由遐蝶直接处理。"
+            why = (
+                "Using a single assistant for this turn."
+                if en
+                else "本轮无需分工，由遐蝶直接处理。"
+            )
         sid = "team_plan_" + uuid.uuid4().hex
-        yield ev.StepStart(step_id=sid, tool="team_plan", label="Team plan" if en else "团队分工")
+        yield ev.StepStart(
+            step_id=sid, tool="team_plan", label="Team plan" if en else "团队分工"
+        )
         yield ev.StepEnd(
             step_id=sid,
             status="completed",
@@ -197,6 +255,8 @@ class TeamSession:
                 output_tokens=self.turn._usage.output_tokens,
                 max_tokens=self.max_tokens,
                 members=len(self.launched),
+                contributors=len(self.completed_agents),
+                revisions=self.revisions,
                 concurrency=self.lanes,
                 status=self.outcome or status,
             ),
@@ -204,6 +264,8 @@ class TeamSession:
 
     async def run(self):
         self.guard()
+        if self.options.mode == "on" and self.members < 2:
+            self.exhausted()
         for e in self.plan():
             yield e
         if self.turn.coding:
@@ -224,10 +286,34 @@ class TeamSession:
                 raise RunCancelled("Empty reply")
             yield ev.TextDelta(text=answer)
             return
+        workers = {}
         async with aclosing(work):
             async for event in work:
                 if isinstance(event, ev.StepStart) and event.tool == "subtask":
                     self.launched.add(event.input.get("agent"))
+                    workers[event.step_id] = event.input.get("agent")
+                if (
+                    isinstance(event, ev.StepEnd)
+                    and event.status == "completed"
+                    and event.output
+                    and workers.get(event.step_id)
+                ):
+                    self.completed_agents.add(workers[event.step_id])
                 yield event
         if self.turn._cancel_requested:
             raise RunCancelled("Team cancelled")
+        if (
+            self.options.mode == "on"
+            and not self.outcome
+            and len(self.completed_agents) < 2
+        ):
+            from .engine import TurnStopped
+
+            self.outcome = "incomplete"
+            raise TurnStopped(
+                "model_error",
+                "未完成两位不同成员的独立工作。"
+                if self.lang == "zh-CN"
+                else "Two independent contributions are required.",
+                status="incomplete",
+            )

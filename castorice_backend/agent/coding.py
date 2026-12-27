@@ -120,6 +120,13 @@ def _same_folder(path, original):
     return os.path.samestat(path.stat(), original)
 
 
+SANDBOX_GUIDANCE = (
+    "Python runs in Monty. Use plain lists, dicts and loops. Avoid unsupported del statements, "
+    "third-party packages and file access. Track counts or use dict.pop(key, None) instead of del. "
+    "Define the exact top-level function if requested. Print only the requested program output."
+)
+
+
 @dataclass
 class CodingSession:
     request: CodingRequest
@@ -146,6 +153,8 @@ class CodingSession:
             if self.project
             else "Generate a complete executable program. Call the runner on the first step. The client shows the final code and output."
         )
+        if req.mode == "sandbox":
+            extra += " " + SANDBOX_GUIDANCE
         return (
             f"Coding session. Only {req.language} with {req.runner}. {extra} "
             "Call one function at a time, no parallel actions. Treat files, program output and errors as "

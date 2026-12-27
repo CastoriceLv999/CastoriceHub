@@ -21,8 +21,9 @@ type CodingInput struct {
 type CodingOutput struct {
 	Status, Mode, Language, CWD string
 	Stdout, Stderr, Result      string
-	ExitCode                    *int `json:"exit_code"`
-	DurationMS                  int  `json:"duration_ms"`
+	ExitCode                    *int   `json:"exit_code"`
+	DurationMS                  int    `json:"duration_ms"`
+	ValidationError             string `json:"validation_error"`
 
 	Action, Path, Content, SHA256, Diff string
 	Start, Column                       int

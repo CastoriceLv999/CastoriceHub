@@ -1,6 +1,6 @@
 # Team work for paired applications
 
-Hub 1.7.0-preview.20 adds optional coordination to the existing application transport. The team event stream alone does not enable the feature. Check `dispatch.team_work == 1` in authenticated capabilities and pin the route for the turn. All clients, including Studio, use the same interface. No new app-wide grant is required to request a team. Running code and project tools still require their individual permissions.
+Hub 1.7.0-preview.21 adds adaptive coordination to the existing application transport. The team event stream alone does not enable the feature. Check `dispatch.team_work == 1` in authenticated capabilities and pin the route for the turn. All clients, including Studio, use the same interface. No new app-wide grant is required to request a team. Running code and project tools still require their individual permissions.
 
 ## Request
 
@@ -26,7 +26,17 @@ For analysis, pass a single self-contained question with an empty tool list. For
 - `on` requests an explicit division of work for this turn. Treat it as a one-shot user choice.
 - `auto` enables lightweight routing with a single response for simple tasks. `off` disables team scheduling without changing the ordinary chat scope. Omitting the entire team field preserves normal client behavior.
 - Limits are 2–4 members, 1–2 simultaneous members, 4–12 requests and 2048–32768 output tokens. The defaults are shown above. Hub also applies the existing server-wide request and spending limits. The effective request count is the lower limit. Before each model request, the scheduler reserves output capacity against outstanding requests. Missing usage does not release that reservation. Input tokens incur separate costs.
-- Direct ModelBest cloud inference and local or hybrid routes can advertise support. The selected cloud model must support verified tool calls for coding. Only the developer uses runner and project tools. The designer, test author and reviewer have no tools. Independent Python assertions use bounded literal test inputs for named sandbox functions, never unvalidated executable test text. Host source is never augmented by the test role.
+- Direct ModelBest cloud inference and local or hybrid routes can advertise support. The selected cloud model must support verified tool calls for coding. Only the developer uses runner and project tools. The designer, test author and reviewer have no tools. Independent Python checks use bounded literal test inputs for named sandbox functions. An untrusted test prediction cannot become an assertion. Host source is never augmented by the test role.
+
+## Planning and revision
+
+Check both `dispatch.team_work == 1` and `dispatch.adaptive_team == 1` for the new behavior. Member and concurrency options are ceilings. In forced mode at least two distinct workers must submit completed reports. If the budget cannot support a pair, the turn ends incomplete. Planning failures in forced mode select two independent contributors. The controller can pick separate reasoning methods, schedule work against intact records and dependency edges, and ask for a targeted recheck when results disagree. The independent methods may finish without another synthesis call when their complete answers agree.
+
+For programming the model defines an implementation goal and a challenge for an independent reviewer. It can schedule bounded specialist tasks before development or alongside it. Unusable test input suggestions do not stop the developer. A reviewer may ask for a second opinion, request repair for a counterexample, accept or leave an unresolved concern. Sandbox proposals still require fresh approval and consume the original repair and model budgets. Project and host runners never rerun solely on a review. Execution failures cannot be overridden by opinions.
+
+The reviewer sees model-authored source and the user request. Process output, local check results, private files and credentials stay outside the review request. Process diagnostics follow the existing separate export confirmation. A zero exit status and an accepted review do not prove arbitrary program correctness.
+
+The main stream emits ordered `team_revision` steps with `revision` and `reason` in step output. The final `team_budget` reports `members`, `contributors` and `revisions` alongside the existing accounting. Count unique completed actors, not nodes or retries. The first plan reports the upper bound. Preserve process exit status separately from any `validation_error` and honor incomplete, cancelled or failed terminal states.
 
 ## SDK and presentation
 
