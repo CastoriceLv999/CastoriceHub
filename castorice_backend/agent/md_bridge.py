@@ -27,7 +27,7 @@ from .planning import disclosure
 from .events import EVENT_TYPES, PROTOCOL_VERSION, StepProgress, encode_sse, event_schema
 from .md_chat import MODELS, ChatRequest, ChatResult
 from .md_protocol import (MAX_BODY, MAX_CONTEXTS, MAX_MESSAGES, MAX_TEXT, Decision, LinkChange,
-                          MDRequest, Steering, digest, read_body)
+                          MDRequest, MemoryControl, Steering, digest, read_body)
 from .capabilities import CapabilityRegistry, EXTERNAL_TOOLS, OFFLINE, PUBLIC, SETUP_GRANT, hub_review
 from .app_dispatch import AppDecision, AppPolicy, approval_rows, app_catalog, check_app_grants, dependencies
 from . import host_tools
@@ -112,7 +112,7 @@ class ManagedStream(StreamingResponse):
 
 def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center: CapabilityRegistry,
               prepare: Callable[..., Awaitable[Any]],
-              run_events: Callable[..., AsyncIterator[Any]], *, refresh, profiles, service=None) -> APIRouter:
+              run_events: Callable[..., AsyncIterator[Any]], *, refresh, profiles, service=None, memory=None) -> APIRouter:
     router = APIRouter()
     db = log.database
     active: dict[str, Running] = {}
@@ -338,6 +338,27 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                          (verifier, generation, json.dumps(sorted(tools) if change.enabled else [])))
         invalidate(state['generation'])
         return overview()
+
+    def memory_for(request):
+        state = authorize(request)
+        if memory is None or 'pairing_id' not in state.keys():
+            raise HTTPException(403,'Independent host pairing required')
+        return memory.bind(state['client_id'],state['pairing_id'],runtime('agent'))
+
+    @router.get('/api/v1/host/team/memory')
+    async def memory_status(request: Request):
+        return JSONResponse(memory_for(request).status(),headers=HEADERS)
+
+    @router.post('/api/v1/host/team/memory')
+    async def change_memory(request: Request):
+        authorize(request)
+        change=await read_body(request,MemoryControl)
+        memo=memory_for(request)
+        if change.action=="clear":
+            result=await asyncio.to_thread(memo.clear)
+        else:
+            result=await asyncio.to_thread(memo.set_enabled,change.action=="enable")
+        return JSONResponse(result,headers=HEADERS)
 
     @router.get('/api/v1/host/capabilities')
     @router.get('/api/v1/md/capabilities')

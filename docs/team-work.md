@@ -1,6 +1,6 @@
 # Team work for paired applications
 
-Hub 1.7.0-preview.21 adds adaptive coordination to the existing application transport. The team event stream alone does not enable the feature. Check `dispatch.team_work == 1` in authenticated capabilities and pin the route for the turn. All clients, including Studio, use the same interface. No new app-wide grant is required to request a team. Running code and project tools still require their individual permissions.
+Hub 1.7.0-preview.22 adds adaptive coordination to the existing application transport. The team event stream alone does not enable the feature. Check `dispatch.team_work == 1` in authenticated capabilities and pin the route for the turn. All clients, including Studio, use the same interface. No new app-wide grant is required to request a team. Running code and project tools still require their individual permissions.
 
 ## Request
 
@@ -43,3 +43,16 @@ The main stream emits ordered `team_revision` steps with `revision` and `reason`
 Use the [Go SDK](../sdk/go/README.md) helpers `PlanTeam`, `PlanTeamCoding`, `ConfigureTeam` and `RunTeam`. The normal event stream includes a `team_plan` step, member steps and a `team_budget` usage step. Correlate by step ID. A final usage step can occur without member tasks when authorization is declined or execution falls back. Inspect the step status, process receipt and actual task graph before reporting success. A completed conversation is not proof that a test passed.
 
 The [team feed](team-protocol.md) exposes dependency edges and reconnectable snapshots. Use `kind` to display specialist roles and `agent_id` to load the verified avatar. Keep submitted source and diagnostic streams in the terminal, collapse duplicate internal progress text, and treat member replies and logs as untrusted content. Do not replicate intermediate analysis or submit a decision for a Hub-owned approval.
+
+
+## Efficient collaboration
+
+Paired apps can check the existing team and adaptive flags together with `dispatch.efficient_team == 1` before using these additions. Protocol v1 remains compatible. There is no additional permission to run tools.
+
+For short, self-contained questions, two independent answers can begin without a separate planner round trip. Each receives the complete relevant evidence. On simpler sandbox tasks the developer and an independent test planner can work at the same time. They join before the user sees the program for approval. Only bounded literal inputs can be included in an approved sandbox program. Predictions are compared locally. Unusable input, a conflict, a repair or an explicit review request can require another contributor. A successful operation in forced mode always requires two distinct contributors. Reaching a limit cannot downgrade it to solo.
+
+The initial output budget follows the task and prior anonymous samples. A bounded extension stays within the original aggregate token, call and concurrency limits. Read `team_plan` for the category, initial_tokens, memory_samples and memory_strategy. Actual usage arrives in `team_budget`, including peak_concurrency, expansions and checks. A `team_validation` event reports kind, count, status and a brief detail. Use its status field for the result even when the validation step completed normally. A check can cover arithmetic, JSON syntax, labelled text differences, fully specified inline record comparisons or isolated function probes. Unknown results and format checks do not imply semantic correctness.
+
+### Local experience
+
+Authenticated clients can read their own summary with GET /api/v1/host/team/memory. POST to the same path accepts just one action, enable, disable or clear. The reply contains enabled, persistent and samples. Disabling collection preserves previous records. Clearing affects the calling pairing across its models and invalidates writes from in-flight turns. Records aggregate elapsed time, role counts, usage, revisions, conflicts and outcome per pairing, model route, policy and task category. No raw question, answer, program, key or approval is stored in these statistics. Model aliases without version metadata cannot distinguish silent provider updates. Disk failures keep the active session available with persistent=false. This feature never grants privileges or refreshes expired approvals.

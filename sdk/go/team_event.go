@@ -10,6 +10,10 @@ import (
 // outcome of automatic selection. Members is a plan, not a count of completed contributors.
 type TeamPlan struct {
 	Mode, Strategy, Reason, Location string
+	Category                         string
+	InitialTokens                    int    `json:"initial_tokens"`
+	MemoryStrategy                   string `json:"memory_strategy"`
+	MemorySamples                    int    `json:"memory_samples"`
 	Members, Concurrency             int
 	MaxCalls                         int `json:"max_calls"`
 	MaxTokens                        int `json:"max_tokens"`
@@ -30,9 +34,19 @@ type TeamBudget struct {
 	Status                      string
 	Calls, Members, Concurrency int
 	Contributors, Revisions     int
+	PeakConcurrency             int `json:"peak_concurrency"`
+	Expansions, Checks          int
+	MemorySamples               int `json:"memory_samples"`
 	MaxCalls                    int `json:"max_calls"`
 	OutputTokens                int `json:"output_tokens"`
 	MaxTokens                   int `json:"max_tokens"`
+}
+
+// TeamValidation is an aggregate local check. A completed step can carry
+// a failed or unknown validation. Count may be zero for an unknown result.
+type TeamValidation struct {
+	Kind, Status, Detail string
+	Count                int
 }
 
 // TeamMember describes a subtask or skipped dependency on the original
@@ -50,12 +64,13 @@ type TeamMember struct {
 // receipts. For member results use the embedded Event.Output and Summary.
 type TeamEvent struct {
 	CodingEvent
-	Plan      *TeamPlan
-	Revision  *TeamRevision
-	Budget    *TeamBudget
-	Member    *TeamMember
-	Progress  *float64
-	Citations []string
+	Plan       *TeamPlan
+	Revision   *TeamRevision
+	Validation *TeamValidation
+	Budget     *TeamBudget
+	Member     *TeamMember
+	Progress   *float64
+	Citations  []string
 }
 
 // TeamEvent decodes a single Start event while preserving unknown payloads.
@@ -72,6 +87,19 @@ func (e Event) TeamEvent() TeamEvent {
 		var change TeamRevision
 		if e.Type == "step.end" && json.Unmarshal(e.Output, &change) == nil && change.Revision > 0 && change.Reason != "" {
 			out.Revision = &change
+		}
+	case "team_validation":
+		var check struct {
+			Kind, Status string
+			Count        *int
+			Detail       *string
+		}
+		if e.Type == "step.end" && json.Unmarshal(e.Output, &check) == nil && check.Count != nil && *check.Count >= 0 && check.Detail != nil &&
+			(check.Status == "passed" || check.Status == "failed" || check.Status == "unknown") {
+			switch check.Kind {
+			case "math", "json", "text", "table", "sandbox":
+				out.Validation = &TeamValidation{Kind: check.Kind, Status: check.Status, Count: *check.Count, Detail: *check.Detail}
+			}
 		}
 	case "team_budget":
 		var budget TeamBudget

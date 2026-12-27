@@ -72,6 +72,8 @@ func ExampleClient_RunTeam() {
 				return client.Decide(ctx, turn.ID, e.Event, false, "")
 			case e.Plan != nil:
 				fmt.Println(e.Plan.Strategy, e.Plan.Members, e.Plan.Reason)
+			case e.Validation != nil:
+				fmt.Println(e.Validation.Kind, e.Validation.Status, e.Validation.Count, e.Validation.Detail)
 			case e.Revision != nil:
 				fmt.Println("Plan update", e.Revision.Revision, e.Revision.Reason)
 			case e.Member != nil:

@@ -24,6 +24,11 @@ class Session:
         self.lanes = lanes
         self.options = SimpleNamespace(mode=mode)
         self.requests = []
+        self.category = 'analysis'
+        self.memory_strategy = 'default'
+        self.completed_agents = set(self.names)
+        self.checks = self.conflicts = 0
+        self.expansions = 0
         self.max_calls = max(5, members + 2)
         self.remaining = 2400
         self.revisions = 0
@@ -32,6 +37,14 @@ class Session:
         self.cancelled = False
 
     revise = TeamSession.revise
+    validation = TeamSession.validation
+
+    def allowance(self,role,desired):
+        return desired
+
+    def expand(self,role,desired):
+        self.expansions += 1
+        return desired
 
     def assign(self, role, occupied=()):
         return next((name for name in self.names if name not in occupied), self.names[0])
@@ -378,7 +391,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         for responses, contributors in (([ok,checked('7','7+4=11')], 2), ([ok,'6',ok,'7'], 3)):
             with self.subTest(contributors=contributors):
                 fake = FakeDashScope(*(answer(t) for t in [plan,*responses]))
-                turn = Turn(fake.model(), '11 apples, four sold. How many remain?')
+                turn = Turn(fake.model(), 'Reconcile the stock.\n11 apples, four sold. How many remain?')
                 options = TeamOptions(version=1, mode='on', max_members=3, max_calls=5, concurrency=1)
                 turn.team_work = TeamSession(turn, options, Roster(), False)
                 events = await collect_turn(turn)
@@ -444,7 +457,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         ):
             with self.subTest(responses=responses):
                 fake = FakeDashScope(*(answer(t) for t in responses))
-                turn = Turn(fake.model(), 'Add 2 and 2.')
+                turn = Turn(fake.model(), 'Audit the figures.\nAdd 2 and 2.')
                 opt = TeamOptions(version=1, mode='on', max_calls=4, concurrency=1)
                 turn.team_work = TeamSession(turn, opt, Roster(), False)
                 events = await collect_turn(turn)
@@ -454,3 +467,78 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(turn.team_work.calls, len(responses))
                 if status == 'completed':
                     self.assertEqual([e.text for e in events if isinstance(e, ev.TextDelta)], ['4'])
+
+    async def test_fast_math_two_real_workers_correct_mistakes_without_a_planner(self):
+        from agent.engine import Turn
+        from agent.team import Roster
+        from agent.team_request import TeamOptions
+        from test_agent_engine import FakeDashScope, answer, collect as collect_turn
+        fake=FakeDashScope(answer("132"),answer("133"))
+        turn=Turn(fake.model(), "12 × 11")
+        turn.team_work=TeamSession(turn,TeamOptions(version=1,mode="on"),Roster(),False)
+        events=await collect_turn(turn)
+        self.assertEqual(events[-1].status,'completed',events[-4:])
+        self.assertEqual(len(fake.requests),2)
+        self.assertEqual(len(turn.team_work.completed_agents),2)
+        self.assertEqual([e.text for e in events if isinstance(e,ev.TextDelta)],['132'])
+        self.assertEqual(turn.team_work.checks,1)
+        self.assertEqual(turn.team_work.conflicts,1)
+
+    async def test_math_quick_path_uses_low_caps_and_no_shared_reports(self):
+        for category,question,answer,cap in (('math','32+45','77',96),('quick','Capital of France?','Paris',256)):
+            session=Session('not needed')
+            session.category=category
+            session.question=question
+            async def solve(data):
+                await asyncio.sleep(0)
+                self.assertEqual(data['previous'],[])
+                return answer
+            session.analyze=solve
+            events=await collect(session)
+            self.assertEqual(session.calls,2)
+            self.assertTrue(all(r[2]<=cap for r in session.requests))
+            self.assertEqual(session.peak,2)
+            self.assertEqual(events[-1].text,answer)
+
+    async def test_table_originals_are_not_supplied_by_planner_and_worker_errors_are_visible(self):
+        rows=[dict(task="Compare east",sources=[2]),dict(task="Compare west",sources=[3])]
+        session=Session(json.dumps(dict(tasks=rows,check="table",values={"A":"forged"})))
+        session.category='reconcile'
+        session.question=('只列差异键，数值不同或只在一侧的键都要列出。\n'
+                          '东部。计划:青=1 绿=2。实际:青=1 蓝=2。\n'
+                          '西部。前:红=9。后:红=10。\n'
+                          '以“修订=”开头，按键名升序，用半角逗号分隔。')
+        async def solve(data):
+            return '青,绿' if data['task']=='Compare east' else '红'
+        session.analyze=solve
+        events=await collect(session)
+        self.assertEqual(session.calls,3)
+        self.assertEqual(len({e.input['agent'] for e in events if getattr(e,'tool',None)=='subtask'}),2)
+        self.assertNotIn('青=1',str(session.requests[0]))
+        self.assertEqual([list(req[1]['sources']) for req in session.requests[1:]],[['2'],['3']])
+        self.assertNotIn('forged',str(session.requests[1:]))
+        self.assertEqual(session.requests[1][1]['aligned'][0]['rows'],
+                         [['绿','2',None],['蓝',None,'2'],['青','1','1']])
+        self.assertEqual(session.requests[2][1]['aligned'][0]['rows'],[['红','9','10']])
+        for _,payload,_ in session.requests[1:]:
+            self.assertNotIn('修订=',str(payload))
+            self.assertNotIn('answer',payload)
+            self.assertEqual(payload['previous'],[])
+        self.assertEqual(session.checks,1)
+        self.assertEqual(session.conflicts,1)
+        self.assertEqual(events[-1].text,'修订=红,绿,蓝')
+
+    async def test_planner_can_request_checks_only_on_current_originals(self):
+        for kind,question,answer,status in (
+            ('json','输出JSON','{"a":1}','passed'),
+            ('text','核对差异\nA: cat\nB: cot','second character','passed'),
+            ('table','说明如何整理明细数据','description','unknown'),
+        ):
+            rows=[dict(task='A',sources=[1]),dict(task='B',sources=[1])]
+            session=Session(json.dumps(dict(tasks=rows,check=kind)))
+            session.question=question
+            session.answers=[answer]
+            events=await collect(session)
+            self.assertEqual(events[-1].text,answer)
+            self.assertTrue(any(isinstance(e,ev.StepEnd) and isinstance(e.output,dict) and
+                                e.output.get('status')==status and e.output.get('kind')==kind for e in events))

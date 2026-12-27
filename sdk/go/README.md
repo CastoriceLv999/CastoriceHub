@@ -130,4 +130,23 @@ return client.RunTeam(ctx, turn, func(e hub.TeamEvent) error {
 - `Budget` reports calls and total output tokens. On adaptive routes it also reports `Contributors` (distinct members with completed reports) and `Revisions`. Older Hubs omit those counts. A budget step completing means the summary arrived. Use `Budget.Status` for the team outcome.
 - Check the latest execution receipt, step status and `message.end` separately. A zero process exit code can accompany a failed step with `Result.ValidationError`. A nil `RunTeam` error means the stream ended normally. Keep failures visible even if a review or summary finished. After interruption use `Recover` with the saved ID.
 
+### Local validation and scheduling experience
+
+The original v1 request still works. Check `caps.SupportsEfficientTeam()` for `dispatch.efficient_team == 1` on a usable adaptive route. Older Hubs omit the optional output fields. Decode raw events defensively and render member text as data.
+
+- `Plan.Category`, `Plan.InitialTokens`, `Plan.MemorySamples` and `Plan.MemoryStrategy` describe the initial allocation. The user limits still apply. A compact allocation must not silently switch an explicit team request to single mode.
+- `Validation` decodes a `team_validation` step result. It reports the check kind (`math`, `json`, `text`, `table`, or `sandbox`), a short detail, the number of items and the verdict (`passed`, `failed`, or `unknown`). A completed step only indicates receipt. An unknown result, missing event or unrecognized payload is not verification.
+- `Budget.PeakConcurrency`, `Budget.Expansions`, `Budget.Checks` and `Budget.MemorySamples` report peak concurrent requests, allocation increases, the number of validation steps and matching samples at admission. Check the final status separately.
+
+Use `caps.SupportsTeamMemory()` for account-independent local controls, even when no inference route is available. Each call requires a connected, independently paired client. The SDK never changes this setting automatically. Only send a change after an explicit user choice.
+
+| Operation | SDK call | Wire request |
+| --- | --- | --- |
+| Read status | `client.TeamMemory(ctx)` | `GET /api/v1/host/team/memory` |
+| Suspend use and collection | `client.ChangeTeamMemory(ctx, "disable")` | `POST` with `{"action":"disable"}` |
+| Resume | `client.ChangeTeamMemory(ctx, "enable")` | `POST` with `{"action":"enable"}` |
+| Forget statistics without changing the preference | `client.ChangeTeamMemory(ctx, "clear")` | `POST` with `{"action":"clear"}` |
+
+Memory starts enabled. The response contains `Enabled`, `Samples` across all models for the current pairing and `Persistent`. When persistence is unavailable, changes apply only to this process. The shared HTTP path derives the owner from the pairing and never accepts a caller-supplied identity. The scheduler retains only bounded, anonymous counters and timings. It separates recommendations by pairing, model, version, policy and task category and needs at least three matching samples. No chat text, code, local paths, endpoints or credentials are stored in the scheduling file. A disabled or cleared pairing ignores any late results from older turns.
+
 See the repository's `docs/hub-service.md`, `docs/host-protocol.md`, `docs/team-protocol.md` and `docs/application-dispatch.md` for the full wire contract. Run `go test ./...` and `go vet ./...` offline. The repository script `scripts/check_service.py` additionally exercises signed package installation in an isolated environment.

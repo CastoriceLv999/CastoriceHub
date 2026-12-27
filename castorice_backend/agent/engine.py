@@ -774,6 +774,7 @@ class Turn:
         if self.team_work:
             if status == 'completed' and self.team_work.outcome:
                 status = {'declined': 'cancelled', 'failed': 'failed', 'completed': 'completed'}.get(self.team_work.outcome, 'incomplete')
+            await self.team_work.remember(status)
             for event in self.team_work.report(status):
                 yield event
         yield self._usage_event()
@@ -890,6 +891,8 @@ class Turn:
             if self._cancel_requested:
                 run.cancel()
             async for item in run:
+                if (self.team_work and isinstance(item, FunctionToolCallEvent) and item.part.tool_name == 'run_python'):
+                    await self.team_work.collect_design()
                 for event in self._translate(item):
                     if isinstance(event, ev.TextDelta):
                         draft.append(event.text)
@@ -1826,6 +1829,8 @@ class Turn:
                 if source.source_type == 'web' and source.url
             }
         call_id = ctx.tool_call_id or ''
+        if self.team_work and spec.name == 'run_python':
+            await self.team_work.collect_design()
         arguments = self._checked_program(spec.name, arguments)
         try:
             parsed = spec.parameters.model_validate(arguments)
