@@ -171,6 +171,8 @@ class CodingSession:
         if name == self.request.runner:
             self.last_run = step
             self.last_status = (step.output or {}).get("status", "") if isinstance(step.output, dict) else ""
+            if isinstance(step.output, dict) and step.output.get("validation_error"):
+                self.last_status = "error"
             self.patched = False
             if self.last_status == "error":
                 self.stopped |= self.attempts > self.request.max_repairs

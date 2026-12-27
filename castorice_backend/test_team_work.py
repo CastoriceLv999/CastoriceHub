@@ -99,6 +99,52 @@ class ProgramTeam(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1].status, "incomplete", events[-5:])
         self.assertEqual(of(events, "error")[0].code, "budget_exceeded")
 
+    async def test_output_contract_uses_diagnostic_without_faking_process_exit(self):
+        turn, fake = run_code(
+            [
+                answer(CASES),
+                call("a", {"code": OK + "\nprint(8)"}, "run_python"),
+                call("b", {"code": OK}, "run_python"),
+                answer("Verify negative inputs."),
+            ],
+            options(max_members=3, max_calls=4, concurrency=1),
+        )
+        turn.team_work.question = turn._prompt = QUESTION + "只打印示例的总数。"
+        events = await collect(turn)
+        steps = [e for e in of(events, "step.end") if isinstance(e.output, dict) and "exit_code" in e.output]
+        self.assertEqual(len(steps), 2, events[-5:])
+        self.assertEqual(steps[0].status, "failed")
+        self.assertEqual(steps[0].output["exit_code"], 0)
+        self.assertIn("validation_error", str(fake.requests[2]["body"]))
+        self.assertEqual(steps[1].output["stdout"].strip(), "35")
+
+    async def test_invalid_assignee_output_is_not_a_pass(self):
+        turn, fake = run_code(
+            [
+                answer("def demo(): return 2"),
+                answer(CASES),
+                call("run", {"code": OK}, "run_python"),
+                answer("2"),
+                answer("Check the input signature."),
+            ],
+            options(max_members=3, concurrency=1),
+        )
+        events = await collect(turn)
+        self.assertEqual(len(fake.requests), 5)
+        self.assertNotIn("def demo", str(fake.requests[2]["body"]))
+        self.assertEqual(events[-1].status, "completed")
+        self.assertIn("Check the input", of(events, "text.delta")[-1].text)
+        turn, fake = run_code(
+            [answer(CASES), call("run", {"code": OK}, "run_python"), answer("2"), answer("3")],
+            options(max_members=3, max_calls=4, concurrency=1),
+        )
+        events = await collect(turn)
+        self.assertEqual(len(fake.requests), 4)
+        self.assertEqual(events[-1].status, "incomplete")
+        self.assertEqual(
+            [r.status for r in of(events, "step.end") if r.input and r.input.get("kind") == "reviewer"], ["failed"]
+        )
+
     async def test_stop_and_cancel_all_workers(self):
         turn, fake = run_code([])
         started = asyncio.Event()

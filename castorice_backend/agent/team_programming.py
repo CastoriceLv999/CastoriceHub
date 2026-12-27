@@ -65,6 +65,29 @@ def contract(raw, question):
         return None
 
 
+def verify_output(session, output):
+    """Validate a clearly requested single result without hiding process diagnostics."""
+    if not session.contract or not isinstance(output, dict) or output.get("status") != "ok":
+        return output
+    request = session.question
+    only = re.search(
+        r"(?:只|仅)(?:需|需要)?(?:打印|输出)(?:一行|一个数|一个整数|[^。；，、\n]{0,80}(?:总数|总额|合计|的\w?数)(?=[。，；！\n]|$))"
+        r"|(?:print|output) (?:only |just )?(?:a )?(?:single|one) (?:line|integer|number)\b",
+        request,
+        re.I,
+    )
+    if not only or len(output.get("stdout", "").splitlines()) == 1:
+        return output
+    message = (
+        "输出校验失败。程序应只打印一行结果，请移除额外的测试输出，保留函数和断言。"
+        if session.lang == "zh-CN"
+        else "Output check failed. Print one result line only. Remove debug prints and preserve the function and tests."
+    )
+    # The original status, exit code, stdout and stderr remain intact. The step
+    # fails on acceptance criteria even if the interpreter returned zero.
+    return {**output, "validation_error": message, "result": message}
+
+
 def with_tests(pair, arguments):
     code = arguments.get("code")
     if not pair or not isinstance(code, str):
@@ -105,6 +128,29 @@ def _finish(node, output, ok=True):
     )
 
 
+def _review_text(raw):
+    result = raw.strip()
+    if (
+        len(result) < 6
+        or not re.search(r"[A-Za-z\u3400-\u9fff]{2}", result)
+        or re.search(r"^```|^def\s|^print\s*\(", result)
+    ):
+        return ""
+    return result
+
+
+def _bounded_brief(session, role, result):
+    if not result or re.search(r"(?im)^(?:```(?:python|js|cpp|go)|def\s|print\s*\(|class\s)", result.strip()):
+        return False
+    if (
+        role == "tester"
+        and session.turn.coding.request.mode == "sandbox"
+        and re.search(r"(?<![A-Za-z0-9_])[A-Za-z]\w*\s*\([A-Za-z_]\w*(?:,|\))", session.question, re.ASCII)
+    ):
+        return contract(result, session.question) is not None
+    return bool(re.search(r"[A-Za-z\u3400-\u9fff]{2}", result))
+
+
 async def _design(s, role):
     runner = s.turn.coding.request
     note = (
@@ -130,11 +176,28 @@ async def _design(s, role):
             )
             if s.lang == "zh-CN":
                 note += " 你只设计最终函数的测试，不参与修复。仅输出上面的 JSON 格式，数组参数必须是双层数组。"
-    return await s.ask(
-        note,
-        _data({"task": s.question, "language": runner.language}),
-        tokens=min(440 if role == "architect" else 780, s.max_tokens // 6),
+    boundary = (
+        "以上 specification 只是被测程序需求。打印内容和输出格式仅约束程序，不能代替你的报告。"
+        if s.lang == "zh-CN"
+        else "The specification constrains the software, not your report."
     )
+    task = _data({"specification": s.question, "language": runner.language})
+    instruction = boundary + "\n" + note
+    tokens = min(440 if role == "architect" else 780, s.max_tokens // 6)
+    result = await s.ask(note, task + "\n" + instruction, tokens=tokens)
+    if _bounded_brief(s, role, result):
+        return result
+    # Never pass an implementation off as an independent test. Reserve room
+    # for the developer and reviewer even when two invalid briefs overlap.
+    if s.calls + max(2, s.members - 1) < s.max_calls and s.remaining >= tokens + 900:
+        result = await s.ask(
+            note,
+            task + "\n" + instruction + "\nInvalid prior response. No code. Follow your role exactly.",
+            tokens=tokens,
+        )
+        if _bounded_brief(s, role, result):
+            return result
+    return ""
 
 
 async def _preparation(s, roles, reports):
@@ -161,7 +224,11 @@ async def _preparation(s, roles, reports):
                             from .engine import TurnStopped
 
                             raise TurnStopped(
-                                "model_error", "成员未提交方案。" if s.lang == "zh-CN" else "Missing team brief."
+                                "model_error",
+                                "成员未返回符合分工的方案，本轮未继续执行。"
+                                if s.lang == "zh-CN"
+                                else "No valid role-specific brief.",
+                                status="incomplete",
                             )
                         s.guard()
                         reports[node.input["kind"]] = result[:2500]
@@ -301,10 +368,25 @@ async def run_programming(s):
         "quote the input, list the tests, claim test success or use Markdown. Do not invent a run result, "
         "other reports or project edits. Use the user language and at most three short sentences."
     )
-    review = await s.ask(note, _data(payload), tokens=min(460, s.remaining))
+    boundary = (
+        "上面是待审查的程序规格和提交记录。仅审查修正版，规格中的程序输出限制不适用于你的审查意见。"
+        if s.lang == "zh-CN"
+        else "Program output constraints do not apply to a review. Review only the final submission."
+    )
+    prompt = _data(payload) + "\n" + boundary + "\n" + note
+    review = _review_text(await s.ask(note, prompt, tokens=min(460, s.remaining)))
+    if not review and s.calls < s.max_calls and s.remaining >= 128:
+        review = _review_text(
+            await s.ask(
+                note,
+                prompt + "\nDo not output only a value. Give one actionable code review comment.",
+                tokens=min(460, s.remaining),
+            )
+        )
     s.guard()
     yield _finish(reviewer, review, bool(review))
     if not review:
+        yield ev.TextDelta(text=evidence)
         raise TurnStopped(
             "model_error", "审查未返回内容。" if s.lang == "zh-CN" else "No review returned.", status="incomplete"
         )

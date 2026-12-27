@@ -1708,7 +1708,13 @@ class Turn:
 
     def _user_prompt(self) -> str | list[Any]:
         if self.team_work and self.team_work.brief:
-            return json.dumps({'user_task': self._prompt, 'untrusted_design_notes': self.team_work.brief},ensure_ascii=False)
+            content = json.dumps({'user_task': self._prompt, 'untrusted_design_notes': self.team_work.brief},
+                                 ensure_ascii=False)
+            if self.team_work.contract:
+                content += ('\n独立测试由中枢附加，请勿在源码中重复打印测试、调试信息或案例说明，只输出任务规定的内容。'
+                            if self._lang == 'zh-CN' else
+                            '\nIndependent tests are appended automatically. Print only the requested program output.')
+            return content
         if not self._images:
             return self._prompt
         return [self._prompt, *(BinaryContent(data, media_type=media_type) for data, media_type in self._images)]
@@ -1880,7 +1886,12 @@ class Turn:
             else:
                 if estimate is not None and context.charged is None:
                     self._usage.tool_cost += estimate.amount
+                if self.team_work and self.team_work.contract and spec.name == 'run_python':
+                    from .team_programming import verify_output
+                    output = verify_output(self.team_work, output)
                 rendered = spec.rendered(output, parsed.model_dump(mode='json'), self._lang)
+                if spec.name == 'run_python' and isinstance(output, dict) and output.get('validation_error'):
+                    rendered = replace(rendered, summary=output['validation_error'], failed=True)
                 self._rendered[call_id] = rendered
                 if not rendered.failed:
                     self._failures.pop(spec.name, None)
@@ -1890,7 +1901,7 @@ class Turn:
                     # The model receives only a static acknowledgement. No host data is read or returned.
                     return 'Pending user confirmation in the host. Nothing has been executed.'
                 if self.coding and spec.name == self.coding.request.runner and isinstance(output, dict) and (
-                        output.get('status') != 'error' and not self.coding.project
+                        not rendered.failed and not self.coding.project
                         or output.get('status') in ('timeout', 'output_limit')
                         or rendered.failed and self.coding.attempts > self.coding.request.max_repairs):
                     # No follow-up inference is required. The actual receipt stays with the client.
