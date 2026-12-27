@@ -42,6 +42,7 @@ type Capabilities struct {
 		Coding         int              `json:"coding"`
 		TeamWork       int              `json:"team_work"`
 		AdaptiveTeam   int              `json:"adaptive_team"`
+		EfficientTeam  int              `json:"efficient_team"`
 		Languages      []CodingLanguage `json:"languages"`
 		IntentCatalog  json.RawMessage  `json:"intent_catalog"`
 	}

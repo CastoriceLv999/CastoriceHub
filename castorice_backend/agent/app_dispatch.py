@@ -94,7 +94,7 @@ class AppPolicy:
         ordinary = [t.name for t in snapshot.registry if not isinstance(t, MCPTool)
                     and (t.default or t.name in APP_ACTIONS) and not t.native]
         auto = sorted(set(ordinary) | {i.name for i in intents})
-        return {'version': 1, 'coding': 1, 'adaptive_team': 1, 'team_work': int(bool(validate_local(route) or cloud_inference(route))), 'auto_tools': auto,
+        return {'version': 1, 'coding': 1, 'adaptive_team': 1, 'efficient_team': 1, 'team_work': int(bool(validate_local(route) or cloud_inference(route))), 'auto_tools': auto,
                 'common_tools': [name for name in common.COMMON if name in auto],
                 'common_defaults': common.DEFAULTS in grants,
                 'semantic': enabled, 'mcp_setup': bool(SETUP_GRANT in grants and intents),

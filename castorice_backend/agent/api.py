@@ -171,6 +171,8 @@ def agent_router(
     disabled_skills = disabled_skills or (lambda: [])
     inspect_local = inspect_local or ollama_capabilities
     scheduler = hybrid.Scheduler(runtime, inspect_local, device_probe, health_transport)
+    from .team_memory import TeamMemory
+    memory = TeamMemory(team_data)
     roster = team.Roster()
     profiles = Profiles.default(team_data) if team_data else Profiles()
 
@@ -635,7 +637,8 @@ def agent_router(
             turn.coding = CodingSession(coding)
         if team_work:
             from .team_work import TeamSession
-            turn.team_work = TeamSession(turn, team_work, roster, cloud_only)
+            memo = memory.bind(app_policy.client_id,app_policy.pairing_id,route) if app_policy and app_policy.pairing_id else None
+            turn.team_work = TeamSession(turn, team_work, roster, cloud_only, memory=memo)
         turn.requestable=pending_tools
         turn.granted=app_policy.granted if app_policy else frozenset()
         return turn, original, [item.file_id for item in attachments], route.get('model')
@@ -752,7 +755,7 @@ def agent_router(
         root = APIRouter()
         root.include_router(router)
         root.include_router(md_router(lambda module: scheduler.resolve(module, paired=True), log, center, prepare,
-                                      run_events, refresh=scheduler.refresh, profiles=profiles, service=service))
+                                      run_events, refresh=scheduler.refresh, profiles=profiles, service=service, memory=memory))
         return root
     return router
 

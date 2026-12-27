@@ -137,3 +137,7 @@ class Decision(StrictBody):
 
 class Steering(StrictBody):
     text: str = Field(min_length=1, max_length=8_000)
+
+
+class MemoryControl(StrictBody):
+    action: Literal["enable", "disable", "clear"]
