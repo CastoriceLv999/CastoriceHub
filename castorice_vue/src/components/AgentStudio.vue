@@ -1,32 +1,37 @@
 <template>
   <div class="agent-conversation">
-    <ChatInput v-model="draft" @send="!externalDisabled && handleSend($event)" @upload="handleUpload" @stop="stop"
-      :disabled="externalDisabled" :can-stop="isProcessing" :is-uploading="isUploading" :placeholder="placeholderText" />
-    <div v-if="skillHints.length" class="command-hints skill-hints" :aria-label="currentLang === 'en-US' ? 'Skills' : '技能'">
-      <button v-for="skill in skillHints" :key="skill.name" type="button" :title="skill.description"
-        @click="draft = skill.command + ' '"><code>{{ skill.command }}</code> {{ skill.title }}</button>
-    </div>
-    <div v-else-if="commandHints.length" class="command-hints" :aria-label="t('commands')">
-      <button v-for="hint in commandHints" :key="hint.command" type="button" :disabled="!hint.available" @click="draft = `/${hint.command} `">
-        <code>/{{ hint.command }}</code> {{ hint.label }}<template v-if="!hint.available"> · {{ hint.reason }}</template>
-      </button>
-    </div>
-    <p v-if="!isProcessing && (agentTool === 'team' || /^\/team(?:\s|$)/i.test(draft))" class="team-note">{{ t('teamNote') }}</p>
-    <div v-if="refItems.length" class="agent-attachments">
-      <div v-for="(item, index) in refItems" :key="item.file_id" class="agent-attachment">
-        <button v-if="item.type === 'image'" @click="openPreview(item.url)" :aria-label="item.filename"><img :src="item.url" :alt="item.filename" /></button>
-        <span v-else class="agent-document" :title="item.filename">▧ {{ item.filename }}</span>
-        <button :disabled="isProcessing" @click="removeRef(index)" :aria-label="t('removeAttachment')">×</button>
-      </div>
-    </div>
-    <p v-if="saveError" class="save-warning" role="alert">{{ saveError }}</p>
-    <p v-if="notice || uploadError" class="save-warning" role="status">{{ uploadError || notice }}</p>
     <ChatArea agent-mode v-model:messages="messages" :streaming-msg="streamingMsg" :busy="isProcessing" :can-restore="!!backup"
       @edit-message="editMessage" @regenerate="regenerate" @restore-previous="restorePrevious" @approve="approve" />
+    <div class="composer-context">
+      <div v-if="skillHints.length" class="command-hints skill-hints" :aria-label="currentLang === 'en-US' ? 'Skills' : '技能'">
+        <button v-for="skill in skillHints" :key="skill.name" type="button" :title="skill.description"
+          @click="completeCommand(skill.command)"><code>{{ skill.command }}</code> {{ skill.title }}</button>
+      </div>
+      <div v-else-if="commandHints.length" class="command-hints" :aria-label="t('commands')">
+        <button v-for="hint in commandHints" :key="hint.command" type="button" :disabled="!hint.available" @click="completeCommand('/' + hint.command)">
+          <code>/{{ hint.command }}</code> {{ hint.label }}<template v-if="!hint.available"> · {{ hint.reason }}</template>
+        </button>
+      </div>
+      <p v-if="!isProcessing && (agentTool === 'team' || /^\/team(?:\s|$)/i.test(draft))" class="team-note">{{ t('teamNote') }}</p>
+      <div v-if="refItems.length" class="agent-attachments">
+        <div v-for="(item, index) in refItems" :key="item.file_id" class="agent-attachment">
+          <button v-if="item.type === 'image'" @click="openPreview(item.url)" :aria-label="item.filename"><img :src="item.url" :alt="item.filename" /></button>
+          <span v-else class="agent-document" :title="item.filename"><HubIcon name="file" :size="14" /> {{ item.filename }}</span>
+          <button :disabled="isProcessing" @click="removeRef(index)" :aria-label="t('removeAttachment')"><HubIcon name="x" :size="14" /></button>
+        </div>
+      </div>
+      <p v-if="saveError" class="save-warning" role="alert">{{ saveError }}</p>
+      <p v-if="notice || uploadError" class="save-warning" role="status">{{ uploadError || notice }}</p>
+    </div>
+    <ChatInput ref="composer" accept=".pdf,.docx,.xlsx,.xls,.txt,.md,.json,.csv,.py,.js,.ts,.vue,.html,.css,.java,.cpp,.c,.go,.rs,.png,.jpg,.jpeg,.gif,.webp,.bmp" v-model="draft" @send="!externalDisabled && handleSend($event)" @upload="handleUpload" @stop="stop"
+      :disabled="externalDisabled" :can-stop="isProcessing" :is-uploading="isUploading" :placeholder="placeholderText">
+      <template #tools><slot name="tools" /></template>
+    </ChatInput>
   </div>
 </template>
 
 <script setup>
+import HubIcon from './HubIcon.vue'
 import { ref, computed, inject, watch } from 'vue'
 import ChatInput from './ChatInput.vue'
 import ChatArea from './ChatArea.vue'
@@ -50,7 +55,7 @@ const MAX_DOCUMENTS = 10
 
 const i18n = {
   'zh-CN': {
-    placeholderAuto: '描述你的需求，例如：总结上传的文档，或计算 123 的 21 次方。输入 / 可指定工具……',
+    placeholderAuto: '请遐蝶帮你完成任务，输入 / 选择工具…',
     placeholderBrowser: '请先打开 VS Code，再输入“用内置浏览器打开 https://example.org”。确认后会在 VS Code 中打开……',
     placeholderDefault_browser: '输入网址或要找的网页，确认链接后用系统默认浏览器打开……',
     placeholderPlaywright: '提供完整 HTTPS 链接。临时浏览器可读取页面或点击指定链接，每次操作单独确认……',
@@ -83,7 +88,7 @@ const i18n = {
     uploadFailed: '上传失败：'
   },
   'en-US': {
-    placeholderAuto: 'Describe what you need, e.g. summarize the uploaded document, or calculate 123^21. Type / to choose a tool…',
+    placeholderAuto: 'Give Castorice a task or type / to choose a tool…',
     placeholderBrowser: 'Start VS Code first, then ask to open https://example.org in the integrated browser…',
     placeholderDefault_browser: 'Enter a URL or page to find, then confirm the link to open it in your default browser…',
     placeholderPlaywright: 'Provide an HTTPS URL to read or interact with in a temporary browser…',
@@ -157,8 +162,8 @@ async function approve({ approvalId, approved, scope, targetIndex }) {
 }
 
 const openPreview = url => preview?.value?.open?.(url)
-watch(messages, value => emit('session-update', { messages: value, lastTool: value.findLast(message => message.role === 'user')?.agentTool || props.agentTool }), { deep: true, immediate: true })
-watch(isProcessing, value => emit('busy-change', value))
+watch(() => messages.value.slice(), value => emit('session-update', { messages: value, lastTool: value.findLast(message => message.role === 'user')?.agentTool || props.agentTool }), { immediate: true })
+watch(() => isProcessing.value || isUploading.value, value => emit('busy-change', value))
 
 // ==================== 文件上传 ====================
 // Images go to the model with the question; documents can be searched by the agent for the rest of the conversation.
@@ -191,21 +196,36 @@ const removeRef = (idx) => {
   refItems.value.splice(idx, 1)
 }
 
-defineExpose({ loadSession, clearSession })
+const composer = ref(null)
+const focus = () => composer.value?.focus()
+function completeCommand(command) {
+  draft.value = command + ' '
+  focus()
+}
+defineExpose({ loadSession, clearSession, focus })
 </script>
 
 <style scoped>
-.agent-conversation { min-width: 0; }
-.skill-hints { max-height: 155px; overflow-y: auto; }
-.team-note { font-size: 13px; line-height: 1.6; margin: 8px 12px; color: #ede3ff; text-shadow: 0 1px 3px #180939; }
-.command-hints { display: flex; flex-wrap: wrap; gap: 8px; margin: -12px 0 12px; }
-.command-hints button { border: 1px solid rgba(255,255,255,.25); border-radius: 10px; padding: 4px 10px; background: #1d183bd9; color: #e4dcf3; font-size: 13px; cursor: pointer; }
-.command-hints button:hover:not(:disabled) { border-color: rgba(255,255,255,.6); }
-.command-hints button:disabled { opacity: .5; cursor: not-allowed; }
-.command-hints code { color: #d9c8ff; }
-.agent-attachments { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
-.agent-attachment { display: flex; gap: 4px; align-items: center; border-radius: 10px; padding: 5px; background: #1d183bd9; }
-.agent-attachment button { border: 0; background: transparent; color: #eee; cursor: pointer; }
-.agent-attachment img { width: 60px; height: 50px; object-fit: cover; border-radius: 6px; }
-.agent-document { max-width: 220px; padding: 0 6px; overflow: hidden; color: #e4dcf3; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; }
+.agent-conversation { display:flex; flex-direction:column; flex:1; min-width:0; min-height:0; }
+.composer-context {
+  flex:none; display:grid; gap:6px; width:min(100%,880px); margin-inline:auto;
+  max-height:min(170px,24vh); overflow:auto; overscroll-behavior:contain;
+  color:var(--hub-muted); font-size:.85rem;
+}
+.composer-context > :last-child { margin-bottom:8px; }
+.command-hints,.agent-attachments { display:flex; flex-wrap:wrap; gap:6px; }
+.command-hints button,.agent-attachment {
+  display:flex; align-items:center; gap:7px; border:1px solid var(--hub-line); border-radius:11px;
+  padding:5px 10px; color:var(--hub-text); font-size:inherit; background:var(--hub-surface);
+}
+.command-hints button { cursor:pointer; text-align:start; }
+.command-hints button:hover:not(:disabled) { border-color:var(--hub-edge); background:var(--hub-raised); }
+.command-hints button:disabled { color:var(--hub-muted); cursor:not-allowed; }
+.command-hints code { color:var(--hub-accent); }
+.team-note,.save-warning { margin:0; padding:3px 6px; line-height:1.5; overflow-wrap:anywhere; }
+.save-warning { color:var(--hub-warn); }
+.agent-attachment { padding:4px; }
+.agent-attachment button { display:grid; place-items:center; padding:4px; border:0; background:transparent; color:inherit; cursor:pointer; }
+.agent-attachment img { width:42px; height:36px; object-fit:cover; border-radius:6px; }
+.agent-document { max-width:200px; padding:0 6px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 </style>

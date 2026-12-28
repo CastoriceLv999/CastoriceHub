@@ -4,7 +4,7 @@
       <section v-if="part.type === 'code'" class="code-panel" :aria-label="`${part.language} code`">
         <header class="code-toolbar">
           <span>{{ part.language }}</span>
-          <button type="button" @click="copyCode(part.content, index)">{{ copied === index ? label('已复制', 'Copied') : label('复制代码', 'Copy code') }}</button>
+          <button type="button" @click="copyCode(part.content, index)"><HubIcon :name="copied === index ? 'check' : 'copy'" :size="14" /> {{ copied === index ? label('已复制', 'Copied') : label('复制代码', 'Copy code') }}</button>
         </header>
         <pre tabindex="0"><code v-html="highlightCode(part.content, part.language)"></code></pre>
       </section>
@@ -15,6 +15,7 @@
 </template>
 
 <script setup>
+import HubIcon from './HubIcon.vue'
 import { computed, inject, ref, onBeforeUnmount } from 'vue'
 import { messageParts } from '../utils/messageParts.js'
 import { renderMarkdown, highlightCode } from '../utils/markdown.js'
@@ -62,16 +63,16 @@ onBeforeUnmount(() => clearTimeout(timer))
 .prose :deep(th) { background: #bba2e714; }.prose :deep(tr:nth-child(even)) { background: #ffffff04; }
 .prose :deep(a) { color: #d8c4ff; text-decoration: underline; text-underline-offset: 3px; }
 .prose :deep(.citation-chip) { display: inline-flex; align-items: center; justify-content: center; min-width: 1.5em; height: 1.5em; margin: 0 .15em; padding: 0 .4em; border: 1px solid #bba2e770; border-radius: 999px; background: #bba2e722; color: #ece4ff; font: 600 .72em/1 system-ui, sans-serif; vertical-align: .2em; text-decoration: none; cursor: pointer; }
-.prose :deep(.citation-chip:hover), .prose :deep(.citation-chip:focus-visible) { background: #bba2e748; outline: 2px solid #b7a0f7; outline-offset: 1px; }
+.prose :deep(.citation-chip:hover), .prose :deep(.citation-chip:focus-visible) { background: #bba2e748; outline: 2px solid var(--hub-accent); outline-offset: 1px; }
 .prose :deep(img) { max-width: 100%; max-height: 320px; border-radius: 10px; }
 .prose :deep(hr) { border: 0; border-top: 1px solid #ffffff25; margin: 1.2em 0; }
-.prose :deep(pre) { overflow: auto; background: #111322; padding: 14px; border-radius: 10px; }
+.prose :deep(pre) { overflow: auto; background:var(--hub-surface); padding: 14px; border-radius: 10px; }
 .prose :deep(code) { background: #ffffff16; padding: 2px 5px; border-radius: 4px; font-family: Consolas, monospace; }
-.code-panel { margin: 12px 0; border: 1px solid #ffffff20; border-radius: 12px; overflow: hidden; background: #111322; }
-.code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 8px 14px; background: #ffffff08; color: #bfc3dd; font: 12px system-ui, sans-serif; }
-.code-toolbar button { border: 0; background: transparent; color: #d9d1ff; cursor: pointer; padding: 6px 8px; border-radius: 6px; }
-.code-toolbar button:hover, .code-toolbar button:focus-visible { background: #ffffff15; outline: 2px solid #b7a0f7; }
+.code-panel { margin: 12px 0; border:1px solid var(--hub-line); border-radius:14px; overflow: hidden; background:var(--hub-surface); }
+.code-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 8px 14px; background: #ffffff08; color: var(--hub-muted); font: 12px system-ui, sans-serif; }
+.code-toolbar button { display:inline-flex; align-items:center; gap:6px; font:inherit; border: 0; background: transparent; color: var(--hub-text); cursor: pointer; padding: 6px 8px; border-radius: 6px; }
+.code-toolbar button:hover, .code-toolbar button:focus-visible { background: #ffffff15; outline: 2px solid var(--hub-accent); }
 pre { margin: 0; padding: 16px; overflow-x: auto; white-space: pre; max-height: 520px; tab-size: 2; scrollbar-width: thin; }
-pre code { font: 13px/1.7 Consolas, 'Cascadia Code', monospace; color: #e2e5f4; }
+pre code { font: .87em/1.7 Consolas, 'Cascadia Code', monospace; color: #e2e5f4; }
 .copy-error { font-size: 12px; color: #ffbfba; }
 </style>

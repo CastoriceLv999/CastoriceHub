@@ -32,10 +32,10 @@ const hasDaily = computed(() => commonNames.some(n => props.selected.includes(n)
 </script>
 
 <style scoped>
-.presets { margin: 12px 0; padding: 12px; background: #a896ff12; border: 1px solid #bcaaff38; border-radius: 10px; }
+.presets { margin: 12px 0; padding: 12px; background: var(--settings-subtle); border: 1px solid var(--hub-line); border-radius: 10px; }
 .buttons, .auto { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .buttons button { padding: 6px 10px; }
 .auto { font-weight: 600; margin-top: 10px; }
 .auto input { width: auto; }
-p { margin: 7px 0 0; font-size: 13px; line-height: 1.6; color: inherit; opacity: .86; }
+p { margin: 7px 0 0; font-size: 13px; line-height: 1.6; color: var(--hub-muted); }
 </style>

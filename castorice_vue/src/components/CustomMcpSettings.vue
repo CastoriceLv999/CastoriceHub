@@ -144,8 +144,8 @@ header, .actions { display: flex; justify-content: space-between; align-items: c
 label { display: block; margin: 8px 0; }
 input:not([type="checkbox"]) { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; }
 input[type="checkbox"] { width: auto; margin-right: 6px; }
-.method { border-top: 1px solid #d3baff38; margin-top: 12px; }
+.method { border-top: 1px solid var(--hub-line); margin-top: 12px; }
 summary { cursor: pointer; font-size: 13px; }
 pre { overflow: auto; max-height: 180px; }
-small, [role="alert"] { color: #ffcb95; }
+small, [role="alert"] { color: var(--hub-warn); }
 </style>

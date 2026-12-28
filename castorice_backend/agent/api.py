@@ -347,7 +347,7 @@ def agent_router(
         use_browser = bool(browser_request and not declared and browser_entry
                            and browser_entry.reason in ('', 'runtime_missing')
                            and (manual_browser or automatic or audience == 'native'))
-        if md_settings_change(channel):
+        if md_settings_change(channel) or (channel and channel.agreement.offer.studio_markdown):
             # The request belongs to the host settings UI, including when the
             # prompt contains words that usually select browser automation.
             use_browser = False
@@ -427,7 +427,13 @@ def agent_router(
             # Verification is a read operation. Keep it separate from the Hub's visible player.
             tools = [t for t in bind_host(channel, [], prompt) if t.name == 'host_video_latest']
         if channel and not use_browser:
-            if audience not in ('md', 'paired') or compatibility or not planning.validate_local(route):
+            from .host_tools import studio_allowed
+            studio = channel.agreement.offer.studio_markdown
+            if studio and (not studio_allowed(channel.agreement.offer, route) or not app_policy
+                           or not cloud_only or req.tools != [] or tools or attachments or sources or history
+                           or group or team_work or coding or explicit or len(req.messages) != 1):
+                raise HTTPException(403, 'Studio 文档请求范围已改变')
+            if audience not in ('md', 'paired') or compatibility or (not studio and not planning.validate_local(route)):
                 raise HTTPException(403, '宿主工具仅限已配对的本机模型请求')
             if any(t.name in ('run_host_code', 'close_app') or isinstance(t, MCPTool) for t in tools):
                 raise HTTPException(400, '本机执行、退出应用或 MCP 必须与宿主操作分开发送')

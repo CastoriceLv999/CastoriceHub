@@ -1,6 +1,7 @@
 import { cpSync, createReadStream, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 
@@ -28,7 +29,18 @@ function pdfjsData() {
   }
 }
 
+// Local artwork is not tracked. Never emit a URL for an absent optional asset.
+// The standalone build intentionally ships just the approved background.
+const mediaRoot = fileURLToPath(new URL('./public/media/', import.meta.url))
+const hasMedia = file => !!statSync(join(mediaRoot, file), { throwIfNoEntry: false })?.isFile()
+const standalone = process.env.CASTORICE_DESKTOP_BUILD === '1'
+
 export default defineConfig({
+  define: {
+    __HUB_HAS_BACKGROUND__: JSON.stringify(hasMedia('Castorice.mp4')),
+    __HUB_HAS_INTRO__: JSON.stringify(!standalone && hasMedia('启动动画.mp4')),
+    __HUB_HAS_MUSIC__: JSON.stringify(!standalone && hasMedia('Castorice.mp3')),
+  },
   plugins: [vue({
     // Media under public/ (logo, avatars, intro video, music) is kept out of git.
     // Leave absolute URLs such as /images/logo.png as plain URLs instead of build

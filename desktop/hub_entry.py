@@ -22,7 +22,7 @@ HOST = '127.0.0.1'
 ORIGIN = f'http://{HOST}:{PORT}'
 STATE = DATA / 'hub-session.json'
 STOP = DATA / 'hub-stop'
-VERSION = '1.7.0-preview.22'
+VERSION = '1.7.0-preview.25'
 EDITION = ('full' if (ROOT / 'team').is_dir() else 'lite') if FROZEN else 'source'
 
 
@@ -70,6 +70,17 @@ def stopping(instance):
         return False
 
 
+def mount_web(app, web):
+    import mimetypes
+    from fastapi.staticfiles import StaticFiles
+
+    # Use the local file responder (HEAD/Range and conditional GET). Windows
+    # installations may override the extension via file associations.
+    mimetypes.add_type('video/mp4', '.mp4')
+    app.router.routes[:] = [r for r in app.router.routes if getattr(r, 'path', None) != '/']
+    app.mount('/', StaticFiles(directory=web, html=True), name='hub')
+
+
 def serve():
     state = read_state()
     current = state.get('instance')
@@ -88,7 +99,6 @@ def serve():
         os.environ['CASTORICE_DATA_DIR'] = str(DATA)
         os.environ['CASTORICE_WEB_DIR'] = str(web)
         import uvicorn
-        from fastapi.staticfiles import StaticFiles
         from main import app, hub_service
         hub_service.managed = bool(state.get('managed'))
         if os.name == 'nt':
@@ -100,8 +110,7 @@ def serve():
             return dict(instance=current, version=VERSION, edition=EDITION, protocol=1, dispatch=1,
                         lifecycle=1, **hub_service.status())
 
-        app.router.routes[:] = [r for r in app.router.routes if getattr(r, 'path', None) != '/']
-        app.mount('/', StaticFiles(directory=web, html=True), name='hub')
+        mount_web(app, web)
         server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=PORT, log_level='warning',
                                                timeout_graceful_shutdown=5))
         async def monitor():

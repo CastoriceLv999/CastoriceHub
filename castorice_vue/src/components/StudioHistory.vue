@@ -1,144 +1,124 @@
 <template>
-  <div class="timeline-section studio-history">
-    <div class="session-header">
-      <h3>{{ t('studioHistory') }}</h3>
-      <button class="session-btn" @click="clearAll" v-if="records.length">
-        {{ t('clearAll') }}
+  <button class="hub-square" type="button" :title="title" :aria-label="title" @click="dialog?.open()">
+    <HubIcon name="history" :size="19" />
+  </button>
+  <StudioDialog ref="dialog" icon="history" :title="title">
+    <template #tools>
+      <button v-if="records.length" type="button" class="erase" @click="remove()">
+        {{ label('清空记录', 'Clear all') }}
       </button>
-    </div>
-    <div class="session-list">
-      <div v-for="(record, idx) in records" :key="record.id" class="timeline-item session-item">
-        <div class="timeline-dot"></div>
-        <div class="timeline-card session-card">
-          <div class="session-meta">
-            <span class="session-time">{{ formatTime(record.timestamp) }}</span>
-            <span class="session-badge mode-badge"
-                  :class="record.mode === 'video' ? 'video-badge' : 'image-badge'">
-                  {{ record.mode === 'video' ? 'VIDEO' : 'IMAGE' }}
-            </span>
-            <span class="session-badge">{{ record.size }} · {{ record.count }}{{ t('unit') }}</span>
-            <span v-if="record.refCount" class="session-badge ref-badge">{{ record.refCount }}{{ t('refUnit') }}</span>
-          </div>
-          <div class="studio-prompt">{{ record.prompt }}</div>
-          <div v-if="record.results.length" class="studio-results">
-            <a v-for="(url, uidx) in record.results" :key="uidx" :href="url" target="_blank" class="studio-thumb-link">
-              <video v-if="record.mode === 'video'"
-                      :src="url" class="studio-thumb"
-                      muted preload="metadata" />
-              <img v-else :src="url" class="studio-thumb" alt="result" />
-            </a>
-          </div>
-          <div class="session-actions-row">
-            <button class="session-btn delete-btn" @click="remove(idx)">{{ t('delete') }}</button>
-          </div>
-        </div>
+    </template>
+    <div class="past-work">
+      <p v-if="message" role="status">{{ message }}</p>
+      <div v-if="!records.length" class="no-history">
+        <HubIcon name="clock" :size="32"/>
+        <p>{{ label('暂无创作记录', 'No creations yet') }}</p>
+        <span>{{ label('这里会保留最近 20 次创作的记录。', 'Your last 20 creations will appear here.') }}</span>
       </div>
-      <div v-if="!records.length" class="empty-hint">{{ t('noRecords') }}</div>
+      <article v-for="record in records" :key="record.id">
+        <div class="record-head">
+          <HubIcon :name="isVideo(record) ? 'video' : 'image'" :size="16" />
+          <time>{{ formatTime(record.timestamp) }}</time>
+          <span>{{ formatStudioDetails(record, english) }}</span>
+          <span v-if="record.refCount">{{ label('参考素材 ', 'Refs ') + record.refCount }}</span>
+          <button type="button" class="erase" :title="label('删除记录', 'Delete record')"
+            :aria-label="label('删除记录', 'Delete record')" @click="remove(record)">
+            <HubIcon name="trash" :size="16"/>
+          </button>
+        </div>
+        <p>{{ record.prompt }}</p>
+        <div class="thumbnails">
+          <button v-for="(url,index) in record.results" :key="index + url" type="button"
+            :aria-label="label('预览作品 ', 'Preview creation ') + (index + 1)" @click="open(url, record)">
+            <HubIcon v-if="isVideo(record)" name="play" :size="22" />
+            <HubIcon v-else-if="failed.includes(url)" name="image" :size="20"/>
+            <img v-else :src="url" alt="" loading="lazy" decoding="async" @error="failed.push(url)" />
+          </button>
+        </div>
+      </article>
     </div>
-  </div>
+  </StudioDialog>
 </template>
 
 <script setup>
-import { ref, onMounted, inject } from 'vue'
+import { computed, inject, ref } from 'vue'
+import HubIcon from './HubIcon.vue'
+import StudioDialog from './StudioDialog.vue'
+import { formatStudioDetails, mediaUrl } from '../utils/studioMedia.js'
 
-const currentLang = inject('currentLang', ref('zh-CN'))
-const i18n = {
-  'zh-CN': {
-    studioHistory: '✦ 创意记录',
-    clearAll: '清空记录',
-    delete: '删除',
-    noRecords: '暂无创意记录，开始生成你的第一幅作品吧......',
-    unit: '张',
-    refUnit: '张参考图'
-  },
-  'en-US': {
-    studioHistory: '✦ Creation History',
-    clearAll: 'Clear All',
-    delete: 'Delete',
-    noRecords: 'No creation history yet. Start generating your first artwork......',
-    unit: ' images',
-    refUnit: ' refs'
+const dialog = ref()
+const confirm = inject('hubConfirm')
+const preview = inject('imagePreview')
+const language = inject('currentLang', ref('zh-CN'))
+const english = computed(() => language.value === 'en-US')
+const label = (zh, en) => english.value ? en : zh
+const title = computed(() => label('创作记录', 'Creation history'))
+const storageKey = 'castorice_studio_history'
+const records = ref([])
+const failed = ref([])
+const message = ref('')
+const isVideo = item => item.mode === 'video' || !!item.resolution
+const open = (url, record) => preview?.value?.open(url, isVideo(record) ? 'video' : 'image')
+const formatTime = ts => new Date(ts).toLocaleString(language.value, {dateStyle:'medium', timeStyle:'short'})
+
+try {
+  const parsed = JSON.parse(localStorage.getItem(storageKey) || '[]')
+  if (Array.isArray(parsed)) {
+    records.value = parsed.filter(item => item?.id && Array.isArray(item.results)).slice(0,20)
+      .map(item => ({ ...item, results: item.results.map(mediaUrl).filter(Boolean) }))
+  }
+} catch {
+  message.value = label('无法读取本机创作记录。', 'Could not read local history.')
+}
+
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(records.value))
+    message.value = ''
+  } catch {
+    message.value = label('无法保存到本机，本次更改仅保留到页面关闭。', 'Changes will only last until the page closes.')
   }
 }
-const t = (key) => i18n[currentLang.value]?.[key] || i18n['zh-CN'][key]
-
-const STORAGE_KEY = 'castorice_studio_history'
-const records = ref([])
-
-onMounted(() => {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) records.value = JSON.parse(raw)
-  } catch (e) { records.value = [] }
-})
-
-const persist = () => {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(records.value))
-  } catch (e) {}
-}
-
-const addRecord = (record) => {
+function addRecord(record) {
   records.value.unshift({
-    id: `studio_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    ...record
+    ...record, id: 'studio_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    results: record.results.map(mediaUrl).filter(Boolean)
   })
-  if (records.value.length > 20) records.value = records.value.slice(0, 20)
+  records.value = records.value.slice(0, 20)
   persist()
 }
-
-const remove = (idx) => {
-  records.value.splice(idx, 1)
+async function remove(record) {
+  // Keep any new result completed while the user is confirming.
+  const targets = new Set(record ? [record.id] : records.value.map(item => item.id))
+  const allowed = await confirm({
+    title: record ? label('删除这条创作记录？', 'Delete this record?') : label('清空创作记录？', 'Clear creation history?'),
+    body: label('仅删除此浏览器中的记录，已下载的文件会保留。', 'Only local history will be removed. Downloads are kept.'),
+    ok: label('删除', 'Delete'), cancel: label('取消', 'Cancel'), danger: true
+  })
+  if (!allowed) return
+  records.value = records.value.filter(item => !targets.has(item.id))
   persist()
 }
-
-const clearAll = () => {
-  records.value = []
-  persist()
-}
-
-const formatTime = (ts) => {
-  const d = new Date(ts)
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`
-}
-
 defineExpose({ addRecord })
 </script>
 
 <style scoped>
-.studio-history { margin-top: 2rem; }
-.session-header { display: flex; justify-content: space-between; align-items: center; margin: 2rem 0 1rem; flex-wrap: wrap; gap: 0.5rem; }
-.session-header h3 { margin: 0; color: white; text-shadow: 0 1px 4px rgba(0,0,0,0.9); }
-.session-btn { padding: 0.4rem 0.9rem; border-radius: 8px; border: 1px solid rgba(255,255,255,0.3); background: rgba(0,0,0,var(--chat-alpha)); color: white; font-size: 0.85rem; cursor: pointer; transition: all 0.3s; backdrop-filter: blur(4px); font-family: inherit; }
-.session-btn:hover { background: rgba(0,0,0,var(--chat-alpha-focus)); border-color: rgba(255,255,255,0.5); transform: translateY(-1px); }
-.delete-btn { border-color: rgba(255,120,120,0.4); color: rgba(255,160,160,1); font-size: 0.8rem; padding: 0.3rem 0.7rem; }
-.delete-btn:hover { background: rgba(0,0,0,var(--chat-alpha-focus)); border-color: rgba(255,120,120,0.6); }
-.session-list { position: relative; margin-left: 20px; border-left: 2px solid rgba(255,255,255,0.3); padding-left: 20px; }
-.timeline-item { position: relative; margin-bottom: 20px; }
-.timeline-dot { position: absolute; left: -31px; top: 4px; width: 12px; height: 12px; background: rgba(220,160,255,0.8); border-radius: 50%; box-shadow: 0 0 10px rgba(220,160,255,0.5); }
-.session-card { background: rgba(0,0,0,var(--chat-alpha)); padding: 14px 16px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(4px); }
-.session-meta { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 8px; }
-.session-time { font-size: 0.8rem; color: rgba(255,255,255,0.6); font-family: 'M PLUS Rounded 1c', monospace; }
-.session-badge { padding: 2px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: bold; background: rgba(0,0,0,var(--chat-alpha-focus)); color: rgba(220,180,255,1); border: 1px solid rgba(220,160,255,0.5); }
-.ref-badge { color: rgba(140,220,255,1); border-color: rgba(140,220,255,0.5); }
-.studio-prompt { color: white; font-size: 0.9rem; margin-bottom: 10px; line-height: 1.5; word-break: break-all; }
-.studio-results { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.studio-thumb-link { display: block; border-radius: 8px; overflow: hidden; border: 1px solid rgba(255,255,255,0.2); width: 80px; height: 80px; }
-.studio-thumb { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 0.3s; }
-.studio-thumb-link:hover .studio-thumb { transform: scale(1.05); }
-.empty-hint { color: rgba(255,255,255,0.35); text-align: center; margin: 2rem 0; font-size: 0.9rem; }
-.session-actions-row { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
-@media (max-width: 768px) {
-  .session-header { flex-direction: column; align-items: flex-start; }
-  .studio-thumb-link { width: 60px; height: 60px; }
+.past-work { overflow:auto; padding:0 22px; overscroll-behavior:contain; scrollbar-width:thin; }
+.no-history { min-height:min(310px,58vh); display:grid; justify-items:center; align-content:center; gap:10px; color:var(--hub-muted); text-align:center; }
+.no-history p { color:var(--hub-text); font-size:17px; margin:0; }
+.no-history span,.record-head,.erase { font-size:13px; color:var(--hub-muted); }
+article { padding:16px 0 20px; }
+article + article { border-top:1px solid var(--hub-edge); }
+article p { font-size:15px; line-height:1.6; margin:6px 0 12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.record-head,.thumbnails { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.record-head > .hub-icon { color:var(--hub-accent); }
+.erase,.thumbnails button {
+  display:grid; place-items:center; margin:0; padding:0; border:0; background:none; cursor:pointer; color:var(--hub-muted);
+  transition:background .2s, border-color .2s, color .2s;
 }
-.mode-badge {
-    background: rgba(100,200,255,0.15) !important;
-    border-color: rgba(100,200,255,0.4) !important;
-}
-.mode-badge.video-badge {
-    background: rgba(220,160,255,0.15) !important;
-    border-color: rgba(220,160,255,0.4) !important;
-    color: rgba(220,180,255,1) !important;
-}
+.erase { margin-left:auto; padding:8px; border-radius:9px; }
+.erase:hover { background:#f5879f1c; color:#ffbfd1; }
+.thumbnails button { width:82px; height:64px; border-radius:11px; border:1px solid var(--hub-edge); background:var(--hub-hover); overflow:hidden; }
+.thumbnails img { width:100%; height:100%; object-fit:cover; }
+.thumbnails button:hover { border-color:var(--hub-accent); color:var(--hub-accent); }
 </style>

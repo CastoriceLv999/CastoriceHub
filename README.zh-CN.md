@@ -17,7 +17,7 @@ Castorice Hub 是运行在 Windows x64 上的本机 Agent 服务，让多个桌�
 
 Windows x64 预览版在[发布页](https://github.com/CastoriceLv999/CastoriceHub/releases/tag/hub-preview)，请选择版本号最大的文件。
 
-- **Lite** 的团队成员显示首字母，**Full** 带有七个动态头像，两者功能相同。
+- **Lite** 的团队成员显示首字母，**Full** 带有七个动态头像，两者功能相同。 两个版本的 preview.25 官方预览包都包含原版背景视频。自行构建时可参考[素材与打包说明](docs/standalone-hub.md)。
 - Castorice Studio 用户可以在「设置 → Agent 中枢」中安装，软件会验证发布签名。
 - 单独使用时，解压整个 ZIP 后运行 `.\CastoriceHub.exe open`。程序没有 Windows 代码签名，系统可能弹出提醒。
 

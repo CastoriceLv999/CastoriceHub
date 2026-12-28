@@ -371,6 +371,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         return JSONResponse({'version': 1, 'protocol': PROTOCOL_VERSION, 'team_protocol': TEAM_PROTOCOL, **route,
                              'host_protocol': dict(host_tools.discovery(set(json.loads(state['tools'])), snapshot,
                                                                      paired='pairing_id' in state.keys()),
+                                                   studio_markdown=int('pairing_id' in state.keys()
+                                                                       and state['client_id'] == 'castorice-md'
+                                                                       and host_tools.studio_route(snapshot)),
                                                    media_agent=int('pairing_id' in state.keys()),
                                                    series_session=int('pairing_id' in state.keys()),
                                                    ai_tools=2 if 'pairing_id' in state.keys() and not host_tools.reason('app.actions.invoke', snapshot) else 0,
@@ -394,7 +397,9 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         if 'client_id' in state.keys() and state['client_id'] != offer.client_id:
             raise HTTPException(403, {'code': 'client_mismatch'})
         route = runtime('agent')
-        if offer.setting_once is not None and (
+        if offer.studio_markdown and not host_tools.studio_allowed(offer, route):
+            raise HTTPException(403, {'code': 'studio_document_scope'})
+        if not offer.studio_markdown and offer.setting_once is not None and (
                 'pairing_id' not in state.keys() or state['client_id'] != 'castorice-md'
                 or host_tools.grant(offer.capabilities[0]) in json.loads(state['tools'])
                 or host_tools.reason(offer.capabilities[0], route)):
@@ -484,7 +489,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         body = await read_body(request, Steering)
         turn = running(request_id, authorize(request))
         channel = active[request_id].channel
-        if channel and channel.agreement.offer.setting_once is not None:
+        if channel and (channel.agreement.offer.setting_once is not None or channel.agreement.offer.studio_markdown):
             # One proposal, one original message. A follow-up must negotiate anew.
             return {'queued': False}
         return {'queued': turn.steer(body.text)}
@@ -700,7 +705,17 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
                 or body.context or len(body.messages) != 1 or body.messages[0].role != 'user'
                 or host_tools.reason('app.actions.invoke', snapshot)):
             raise HTTPException(403, {'code': 'ai_catalog_scope'})
-        if agreement and agreement.offer.setting_once is not None and (
+        if agreement and agreement.offer.studio_markdown:
+            offer = agreement.offer
+            if ('pairing_id' not in state.keys() or state['client_id'] != 'castorice-md'
+                    or not host_tools.studio_allowed(offer, snapshot)
+                    or tuple(offer.capabilities) != tuple(agreement.accepted)
+                    or (offer.studio_markdown == 'comments' and 'host_app_actions_invoke' not in json.loads(state['tools']))
+                    or body.dispatch != 'explicit' or 'tools' not in body.model_fields_set or body.tools
+                    or body.context or body.history_budget or body.history_rounds or body.coding or body.team
+                    or len(body.messages) != 1 or body.messages[0].role != 'user'):
+                raise HTTPException(403, {'code': 'studio_document_scope'})
+        if agreement and not agreement.offer.studio_markdown and agreement.offer.setting_once is not None and (
                 body.dispatch != 'explicit' or 'tools' not in body.model_fields_set or body.tools
                 or body.context or len(body.messages) != 1 or body.messages[0].role != 'user'
                 or host_tools.reason(agreement.accepted[0], snapshot)):
@@ -715,7 +730,7 @@ def md_router(runtime: Callable[[str], Mapping[str, Any]], log: AgentLog, center
         identity = [generation, namespace, body.space_id, body.session_id, body.route_id]
         if agreement:
             identity.extend([agreement.offer.client_id, agreement.offer.instance_id])
-            if agreement.offer.setting_once is not None or agreement.offer.ai_tools is not None:
+            if agreement.offer.setting_once is not None or agreement.offer.ai_tools is not None or agreement.offer.studio_markdown:
                 # Keep cached session state out of temporary, single-message writes.
                 identity.append(agreement.binding.agreement_id)
         session = 'md_' + digest(identity)

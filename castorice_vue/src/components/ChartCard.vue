@@ -155,10 +155,10 @@ onBeforeUnmount(() => observer?.disconnect())
 <style scoped>
 /* The chart palette for a dark surface (the app has no light theme). Series take slots 1-8 in order. */
 .chart-card {
-  --surface: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #303030; --axis: #474747;
-  --border: rgba(255, 255, 255, 0.1);
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
-  --series-5: #e24d8b; --series-6: #0aac23; --series-7: #9887ef; --series-8: #eb6263;
+  --surface:var(--hub-surface); --text-primary:var(--hub-text); --text-secondary:var(--hub-muted); --grid:var(--hub-line); --axis:var(--hub-edge);
+  --border:var(--hub-line);
+  --series-1: #91bfff; --series-2: #ffa06f; --series-3: #6ce0ca; --series-4: #eabd60;
+  --series-5: #e885bb; --series-6: #91d894; --series-7: #bfabff; --series-8: #ef8585;
   color-scheme: dark; position: relative; margin: 12px 0 0; padding: 14px 16px 12px; border: 1px solid var(--border);
   border-radius: 12px; background: var(--surface); color: var(--text-primary); font-size: 13px; line-height: 1.5;
 }
@@ -188,7 +188,7 @@ onBeforeUnmount(() => observer?.disconnect())
 .chart-value { fill: var(--text-primary); font-size: 11px; font-weight: 500; }
 .chart-inside { fill: #ffffff; font-size: 12px; font-weight: 500; pointer-events: none; }
 .chart-hit { fill: transparent; }
-.chart-tooltip { position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 10px)); max-width: 220px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #262626; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); pointer-events: none; font-size: 12px; }
+.chart-tooltip { position: absolute; z-index: 2; transform: translate(-50%, calc(-100% - 10px)); max-width: 220px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background:var(--hub-raised); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); pointer-events: none; font-size: 12px; }
 .chart-tooltip.is-below { transform: translate(-50%, 14px); }
 .tip-title { color: var(--text-secondary); margin-bottom: 4px; overflow-wrap: anywhere; }
 .tip-row { display: flex; align-items: center; gap: 6px; white-space: nowrap; }

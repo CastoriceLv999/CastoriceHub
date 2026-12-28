@@ -1,11 +1,12 @@
 <template>
   <section class="clients">
     <header>
-      <h3>应用接入</h3>
-      <button type="button" :disabled="busy" @click="refresh">刷新</button>
+      <h3><HubIcon name="shield" :size="18" />本机中枢<span v-if="state.hub_id"> · {{ state.hub_id.slice(0, 8) }}</span></h3>
+      <button type="button" :disabled="busy" @click="refresh"><HubIcon name="refresh" :size="15" />刷新</button>
     </header>
-    <p>在同一电脑的应用里发起连接，然后核对两边的六位短码。应用名称由对方提供，只批准你刚刚发起的请求。</p>
-    <p v-if="state.hub_id">本机中枢 · {{ state.hub_id.slice(0, 8) }} · {{ model }}</p>
+    <p v-if="model">{{ model }}</p>
+    <p>从这台电脑上的应用发起连接，核对两边的六位短码。名称由对方提供，只批准你刚发起的请求。</p>
+    <p v-if="loading" role="status">正在检查接入状态…</p>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <p v-if="notice" role="status">{{ notice }}</p>
     <h4 v-if="reviews.length">待确认操作 · {{ reviews.length }}</h4>
@@ -39,8 +40,8 @@
         </div>
       </article>
     </ApprovalGroup>
-    <h4>待配对 · {{ state.pending.length }}</h4>
-    <p v-if="!state.pending.length">等待连接请求，无需手动复制密钥。</p>
+    <h4 class="settings-divider">待配对 · {{ state.pending.length }}</h4>
+    <p v-if="!state.pending.length && !loading && !error">正在等待连接请求，应用发起配对后，短码会出现在这里。</p>
     <ApprovalGroup>
       <article v-for="p in state.pending" :key="p.pairing_id" class="module-card">
         <header><strong>{{ clientLabel(p.client_id) }}</strong><span>剩余 {{ p.expires_in }} 秒</span></header>
@@ -63,10 +64,11 @@
         </div>
       </article>
     </ApprovalGroup>
-    <h4>已配对应用 · {{ state.clients.length }}</h4>
-    <article v-for="p in state.clients" :key="p.pairing_id" class="module-card">
-      <small v-if="p.instances">已连接 · {{ p.instances }} 个应用实例正在保持中枢运行</small>
-      <header><strong>{{ clientLabel(p.client_id) }}</strong><span>{{ summary(p) }}</span></header>
+    <h4 class="settings-divider">已配对应用 · {{ state.clients.length }}</h4>
+    <p v-if="!state.clients.length && !loading && !error">暂无已配对应用。</p>
+    <article v-for="p in state.clients" :key="p.pairing_id" class="module-card linked">
+      <header><strong><HubIcon name="apps" :size="17" />{{ clientLabel(p.client_id) }}</strong><span class="scope">{{ summary(p) }}</span></header>
+      <small v-if="p.instances" class="online">已连接 · {{ p.instances }} 个应用实例正在保持中枢运行</small>
       <p>{{ new Date(p.created_at * 1000).toLocaleString() }} 配对 · {{ p.pairing_id.slice(0, 8) }}</p>
       <p v-if="p.last_request">最近调用 {{ new Date(p.last_request * 1000).toLocaleString() }} · 累计 {{ p.requests }} 次</p>
       <div v-for="item in launches.filter(x => x.pairing_id === p.pairing_id)" :key="item.id" class="launch-rule">
@@ -87,7 +89,7 @@
         </div>
         <p v-if="stale(p).length" class="warning">保存时会移除已失效的权限 · {{ stale(p).join('、') }}</p>
         <p>更改权限会停止此应用正在执行的请求，并清除它已记住的启动授权。</p>
-        <button type="button" :disabled="busy || (!drafts[p.pairing_id] && !stale(p).length)" @click="update(p)">保存权限</button>
+        <button type="button" class="primary" :disabled="busy || (!drafts[p.pairing_id] && !stale(p).length)" @click="update(p)">保存权限</button>
       </details>
       <div class="actions"><button type="button" class="danger" :disabled="busy" @click="revoke(p)">撤销配对</button></div>
     </article>
@@ -96,12 +98,16 @@
 
 <script setup>
 import ApprovalGroup from './ApprovalGroup.vue'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, watch, onBeforeUnmount, onMounted, ref } from 'vue'
 import { settingsRequest } from '../composables/useApplicationSettings.js'
 import { clientLabel, toggleTool } from '../utils/mdLink.js'
 import AccessPresets from './AccessPresets.vue'
 import { addPermissions, commonNames, commonPolicy, grantable } from '../utils/accessProfiles.js'
 
+import HubIcon from './HubIcon.vue'
+const ask = inject('hubConfirm')
+const emit = defineEmits(['dirty'])
+const loading = ref(true)
 const profiles = ref([]), pendingAccess = ref([]), launches = ref([])
 const details = new Map()
 const register = (p, element) => element ? details.set(p.pairing_id, element) : details.delete(p.pairing_id)
@@ -112,6 +118,7 @@ const hint = tool => (tool.host ? ' · 由应用执行' : tool.review_at === 'hu
 const stale = p => chosen(p).filter(name => !catalog.value.some(t => t.name === name))
 const catalog = ref([]), drafts = ref({}), busy = ref(false), error = ref(''), notice = ref(''), model = ref('')
 const headers = { 'X-Castorice-Settings': '1', 'Content-Type': 'application/json' }
+watch(() => Object.keys(drafts.value).length > 0, value => emit('dirty', value))
 const chosen = p => drafts.value[p.pairing_id] ?? (p.code ? [] : p.tools)
 const available = p => catalog.value.filter(t => p.tools.includes(t.name))
 let timer, generation = 0, closed = false
@@ -143,7 +150,7 @@ function stage(s) {
   if (el) { el.open = true; el.scrollIntoView({ block: 'nearest' }) }
 }
 async function forget(p, item) {
-  if (busy.value || !confirm('取消对「' + item.name + '」的长期授权？下次启动需要重新确认。')) return
+  if (busy.value || !(await ask({title: '取消长期授权？', body: '取消对「' + item.name + '」的长期授权后，下次启动需要重新确认。', ok: '取消授权', cancel: '返回', danger: true }))) return
   busy.value = true
   error.value = notice.value = ''
   try {
@@ -187,6 +194,7 @@ async function refresh() {
   } catch (e) {
     if (stamp === generation) error.value = e.message
   } finally {
+    if (!closed && stamp === generation) loading.value = false
     if (!closed && stamp === generation) timer = setTimeout(refresh, 2500)
   }
 }
@@ -228,8 +236,11 @@ function update(p) {
   const tools = chosen(p).filter(name => !stale(p).includes(name))
   return send(p, '', { revision: p.revision, tools }, '已更新 · ' + clientLabel(p.client_id))
 }
-function revoke(p) {
-  if (confirm('撤销 ' + clientLabel(p.client_id) + ' 的配对并停止它正在执行的请求？其他应用不受影响。')) {
+async function revoke(p) {
+  if (await ask({
+    title: '撤销配对？', body: '撤销 ' + clientLabel(p.client_id) + ' 的配对并停止它正在执行的请求。其他应用不受影响。',
+    ok: '撤销配对', cancel: '返回', danger: true,
+  })) {
     return send(p, '/revoke', { revision: p.revision }, '已撤销 · ' + clientLabel(p.client_id))
   }
 }
@@ -238,18 +249,51 @@ onBeforeUnmount(() => { closed = true; generation++; clearTimeout(timer) })
 </script>
 
 <style scoped>
-.clients { max-width: 760px; overflow-wrap: anywhere; }
-header, .actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-header span, small { color: #cabddd; font-size: 12px; }
+.clients { overflow-wrap: anywhere; }
+header, .actions, .launch-rule { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+header h3, header strong { display: inline-flex; align-items: center; gap: 8px; }
+header span, small { color: var(--hub-muted); font-size: 13px; }
+.clients header h3 span { font-weight: 400; }
+.clients .online { display: block; color: var(--hub-good); margin-top: 7px; }
+.scope { padding: 3px 9px; border-radius: 12px; background: #a396ff17; color: var(--hub-accent); }
 .actions { justify-content: flex-end; margin-top: 12px; }
-output { display: block; font: bold 28px monospace; letter-spacing: .14em; text-align: center; margin: 12px 0; color: #ffdea6; }
-.permissions { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 10px 0; }
-.permissions label { display: flex; align-items: center; gap: 4px; font-size: 14px; }
-.permissions input { width: auto; }
-summary { cursor: pointer; }
-pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: #0003; }
-.launch-rule { display:flex; gap:12px; align-items:center; justify-content:space-between; padding:10px 0; flex-wrap:wrap; }
-.launch-rule div { min-width:0; flex:1 1 220px; }
-.launch-rule small { display:block; margin-top:4px; overflow-wrap:anywhere; }
-.warning, .danger { color: #ffbea8; }
+.linked .actions { margin-top: 6px; }
+output {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  font: bold 27px/1.4 Consolas, monospace;
+  letter-spacing: .12em;
+  text-align: center;
+  margin: 14px auto;
+  color: var(--hub-text);
+  background: var(--settings-control);
+  border: 1px solid var(--hub-edge);
+  border-radius: 13px;
+  padding: 5px 12px;
+}
+.linked details { border-top: 1px solid var(--hub-line); margin-top: 12px; }
+.permissions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,217px), 1fr)); gap: 8px; margin: 14px 0; }
+.permissions label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-content: center;
+  align-items: center;
+  gap: 0 8px;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--hub-line);
+  background: rgba(11,16,39,.14);
+  font-size: 13px;
+  cursor: pointer;
+}
+.permissions label:has(input:checked) { background: #aa9bff17; border-color: var(--hub-edge); }
+.permissions label:has(input:disabled) { color: var(--hub-muted); cursor: default; }
+.permissions small { grid-column: 2; font-size: 12px; }
+.permissions small:empty { display: none; }
+.launch-rule { padding: 10px 0; }
+.launch-rule div { min-width: 0; flex: 1 1 220px; }
+.launch-rule small { display: block; margin-top: 4px; overflow-wrap: anywhere; }
+.clients .warning { color: var(--hub-warn); }
 </style>

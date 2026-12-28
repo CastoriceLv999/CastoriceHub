@@ -50,6 +50,26 @@ func TestHub(t *testing.T) {
 '''
 
 
+def check_background(http, web):
+    url = '/media/Castorice.mp4'
+    video = web / url.lstrip('/')
+    if not video.is_file():
+        return  # An open-source build can omit the local artwork.
+    size = video.stat().st_size
+    headers = http.head(url).raise_for_status().headers
+    assert headers['content-type'] == 'video/mp4'
+    assert int(headers['content-length']) == size
+    assert headers['accept-ranges'] == 'bytes'
+    with video.open('rb') as source:
+        for span, start in [('0-31', 0), ('-32', size - 32)]:
+            response = http.get(url, headers={'Range': 'bytes=' + span})
+            assert response.status_code == 206
+            assert response.headers['content-range'] == f'bytes {start}-{start+31}/{size}'
+            source.seek(start)
+            assert response.content == source.read(32)
+    print('Original background, video/mp4 and first/last byte ranges OK', flush=True)
+
+
 def run():
     parser = argparse.ArgumentParser()
     parser.add_argument('--exe', type=Path)
@@ -80,6 +100,7 @@ def run():
                 def get(path):
                     return http.get(path).raise_for_status().json()
                 assert '<div id="app"' in http.get('/').raise_for_status().text
+                check_background(http, args.exe.resolve().parent / 'web' if args.exe else ROOT / 'castorice_vue/dist')
                 before = get('/api/hub/status')
                 identity = get('/api/v1/host/discovery')
                 assert command('start') == a
