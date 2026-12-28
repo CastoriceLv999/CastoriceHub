@@ -1,7 +1,8 @@
 <template>
   <Teleport to="body">
-    <div v-if="citation" class="citation-overlay" @click.self="close" @keydown.esc.stop="close">
-      <section ref="dialogRef" class="citation-dialog" role="dialog" aria-modal="true" :aria-label="heading" tabindex="-1">
+    <Transition name="citation" @after-leave="restoreFocus">
+    <dialog v-if="citation" ref="overlay" class="citation-overlay" :aria-label="heading" @click.self="close" @cancel.prevent="close">
+      <section ref="dialogRef" class="citation-dialog" tabindex="-1">
         <header class="citation-header">
           <div class="citation-heading">
             <strong>{{ citation.title || label('来源', 'Source') }}</strong>
@@ -10,12 +11,12 @@
           </div>
           <div class="citation-tools">
             <template v-if="kind === 'pdf'">
-              <button type="button" :disabled="loading || page <= 1" :aria-label="label('上一页', 'Previous page')" @click="go(page - 1)">‹</button>
-              <button type="button" :disabled="loading || !pageCount || page >= pageCount" :aria-label="label('下一页', 'Next page')" @click="go(page + 1)">›</button>
+              <button type="button" :disabled="loading || page <= 1" :aria-label="label('上一页', 'Previous page')" @click="go(page - 1)"><HubIcon name="back" :size="16" /></button>
+              <button type="button" :disabled="loading || !pageCount || page >= pageCount" :aria-label="label('下一页', 'Next page')" @click="go(page + 1)"><HubIcon name="chevron" :size="16" /></button>
               <button v-if="pageCount && page !== citedPage" type="button" :disabled="loading" @click="go(citedPage)">{{ label('回到引用页', 'Back to the cited page') }}</button>
             </template>
             <a v-if="openable" :href="citation.url" target="_blank" rel="noopener noreferrer">{{ label('打开文件', 'Open file') }}</a>
-            <button type="button" class="citation-close" :aria-label="label('关闭', 'Close')" @click="close">✕</button>
+            <button type="button" class="citation-close" :aria-label="label('关闭', 'Close')" @click="close"><HubIcon name="x" :size="16" /></button>
           </div>
         </header>
         <p v-if="local" class="citation-path">{{ label('本机文件：', 'File on this computer: ') }}<code>{{ citation.quote }}</code></p>
@@ -32,11 +33,13 @@
         </div>
         <p v-else-if="!local && !citation.quote" class="citation-status">{{ label('这个来源没有可显示的段落。', 'This source has no passage to show.') }}</p>
       </section>
-    </div>
+    </dialog>
+    </Transition>
   </Teleport>
 </template>
 
 <script setup>
+import HubIcon from './HubIcon.vue'
 // Opens a document citation: a PDF at the cited page, with the passage marked (pdf.js); other files
 // show the passage and a link to the file. pdf.js loads the first time a PDF is opened.
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue'
@@ -48,6 +51,7 @@ const emit = defineEmits(['close'])
 const lang = inject('currentLang', ref('zh-CN'))
 const label = (zh, en) => lang.value === 'en-US' ? en : zh
 
+const overlay = ref(null)
 const dialogRef = ref(null)
 const scrollRef = ref(null)
 const canvasRef = ref(null)
@@ -173,6 +177,12 @@ async function go(number) {
   }
 }
 
+function restoreFocus() {
+  if (props.citation) return
+  returnFocus?.focus?.({ preventScroll:true })
+  returnFocus = null
+}
+
 function close() {
   emit('close')
 }
@@ -182,41 +192,37 @@ watch(() => props.citation, async (citation, previous) => {
   release()
   boxes.value = []
   notFound.value = false
-  if (!citation) {
-    document.body.style.overflow = ''
-    returnFocus?.focus?.()
-    returnFocus = null
-    return
-  }
+  if (!citation) return
   if (!previous) returnFocus = document.activeElement
-  document.body.style.overflow = 'hidden'
   await nextTick()
-  dialogRef.value?.focus()
+  if (!overlay.value || props.citation !== citation) return
+  if (!overlay.value.open) overlay.value.showModal()
+  dialogRef.value?.focus({ preventScroll:true })
   if (kind.value === 'pdf') openPdf(citation)
 })
 
 onBeforeUnmount(() => {
   generation++
   release()
-  if (props.citation) document.body.style.overflow = ''
+  overlay.value?.close()
 })
 </script>
 
 <style scoped>
-.citation-overlay { position: fixed; inset: 0; z-index: 100000; display: flex; align-items: center; justify-content: center; padding: 3vh 3vw; background: rgba(8, 6, 16, .82); backdrop-filter: blur(8px); }
-.citation-dialog { display: flex; flex-direction: column; gap: 12px; width: min(960px, 100%); max-height: 100%; padding: 16px 18px; border: 1px solid #ffffff26; border-radius: 14px; background: #171327; color: #e9e4f6; box-shadow: 0 20px 60px #0009; outline: none; }
+.citation-overlay { position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none; border:none; margin:0; display:flex; align-items: center; justify-content: center; padding: 3vh 3vw; background:rgba(8,12,24,.32); backdrop-filter:blur(6px); }
+.citation-dialog { display: flex; flex-direction: column; gap: 12px; width: min(960px, 100%); max-height: 100%; padding: 16px 18px; border:1px solid var(--hub-edge); border-radius:20px; background:var(--hub-raised); color:var(--hub-text); box-shadow: 0 20px 60px #0009; outline: none; }
 .citation-header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-.citation-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.citation-heading { max-width:100%; display:flex; align-items: baseline; gap: 10px; min-width: 0; }
 .citation-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 52ch; }
 .citation-heading span { color: #bfb5d8; font-size: 13px; white-space: nowrap; }
-.citation-tools { display: flex; align-items: center; gap: 8px; }
+.citation-tools { display:flex; flex-wrap:wrap; align-items: center; gap: 8px; }
 .citation-tools button, .citation-tools a { min-width: 32px; min-height: 32px; padding: 4px 10px; border: 1px solid #ffffff2a; border-radius: 8px; background: #ffffff0d; color: #e6dcff; font-size: 13px; text-decoration: none; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
 .citation-tools button:disabled { opacity: .4; cursor: default; }
 .citation-tools button:not(:disabled):hover, .citation-tools a:hover, .citation-tools :focus-visible { background: #ffffff1f; outline: 2px solid #b7a0f7; outline-offset: 1px; }
 .citation-quote { flex: none; margin: 0; padding: 8px 14px; max-height: 8.5em; overflow: auto; border-left: 3px solid #f2c94c; background: #f2c94c12; color: #ece6d2; font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
 .citation-path { flex: none; margin: 0; font-size: 14px; color: #d6cfe9; overflow-wrap: anywhere; }
 .citation-path code { background: #ffffff14; padding: 2px 6px; border-radius: 4px; }
-.citation-page-scroll { position: relative; flex: 1; min-height: 240px; overflow: auto; padding: 8px; border-radius: 10px; background: #0d0b16; }
+.citation-page-scroll { position: relative; flex: 1; min-height: min(150px,28vh); overflow: auto; padding: 8px; border-radius: 10px; background: #0d0b16; }
 .citation-page { position: relative; margin: 0 auto; background: #fff; box-shadow: 0 4px 18px #0008; }
 .citation-page canvas { display: block; }
 /* The marks sit on the canvas; multiply keeps the text under them readable. */
@@ -224,4 +230,10 @@ onBeforeUnmount(() => {
 .citation-status, .citation-error { margin: 10px 4px 0; font-size: 13px; color: #c9c0de; }
 .citation-error { color: #ffbfba; }
 @media (forced-colors: active) { .citation-mark { forced-color-adjust: none; background: Highlight; mix-blend-mode: normal; opacity: .4; } }
+.citation-overlay::backdrop { background:transparent; }
+.citation-enter-active,.citation-leave-active { transition:opacity .28s var(--hub-ease); }
+.citation-enter-active .citation-dialog,.citation-leave-active .citation-dialog { transition:transform .28s var(--hub-ease); }
+.citation-enter-from,.citation-leave-to { opacity:0; }
+.citation-enter-from .citation-dialog,.citation-leave-to .citation-dialog { transform:translateY(12px) scale(.985); }
+.citation-leave-active { pointer-events:none; }
 </style>

@@ -1,6 +1,6 @@
 <template>
   <section class="mcp-settings">
-    <h3>MCP 工具</h3>
+    <h3>管理服务</h3>
     <p>每次操作都需单独确认。托管工具和内置服务自动启停，手动添加的 HTTP 服务由你启动和停止。</p>
     <p v-if="offline" class="warn">完全离线模式下，所有 MCP 服务均不可用。</p>
     <p v-if="error" role="alert" class="warn">{{ error }}</p>
@@ -20,7 +20,7 @@
     <CustomMcpSettings v-if="Array.isArray(custom)" ref="editor" :model-value="custom" :offline="offline"
       @update:model-value="emit('update:custom', $event)" @editing="onEditing" />
     <h4>内置服务</h4>
-    <p>在 Agent 中选择工具或输入下方命令，也可在「模型与功能 → Agent 智能协作」允许智能选择内置 MCP。</p>
+    <p>在 Agent 中选择工具或输入下方命令，也可在「模型与 API → Agent 调度」允许智能选择内置 MCP。</p>
     <article v-for="item in servers" :key="item.id" class="module-card">
       <header>
         <h4>{{ item.title }} <small>v{{ item.version }}</small></h4>
@@ -60,6 +60,7 @@ import { refreshCapabilities } from '../composables/useAgentCapabilities.js'
 import CustomMcpSettings from './CustomMcpSettings.vue'
 import McpInstallControl from './McpInstallControl.vue'
 const props = defineProps({ modelValue: Object, custom: Array, offline: Boolean })
+const ask = inject('hubConfirm')
 const emit = defineEmits(['update:modelValue', 'update:custom', 'editing'])
 const servers = ref([]), busy = ref(''), error = ref(''), feedback = ref({})
 const addons = ref([]), online = ref(true), installing = ref(''), editor = ref(null), editing = ref(false)
@@ -93,7 +94,11 @@ async function load() {
 }
 async function profile(action) {
   const clear = action === 'clear'
-  if (!window.confirm(clear ? '关闭 Hub 专用窗口并删除其登录信息、历史记录和站点数据？此操作无法撤销。' : '关闭 Hub 专用窗口并停止当前播放？')) return
+  if (!(await ask({
+    title: clear ? '清除专用浏览器数据？' : '关闭专用浏览器？',
+    body: clear ? '关闭 Hub 专用窗口并删除其登录信息、历史记录和站点数据？此操作无法撤销。' : '关闭 Hub 专用窗口并停止当前播放？',
+    ok: clear ? '关闭并清除' : '关闭窗口', cancel: '取消', danger: clear,
+  }))) return
   busy.value = 'profile'
   operationError.value = ''
   try {
@@ -140,14 +145,14 @@ watch(() => [props.modelValue, props.offline], () => { feedback.value = {}; load
 </script>
 
 <style scoped>
-.mcp-settings { max-width: 780px; }
+.mcp-settings { min-width: 0; }
 header, .status { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 header h4 { margin: 0; }
-header small, .status { color: #c9badc; font-size: 12px; font-weight: 400; }
+header small, .status { color: var(--hub-muted); font-size: 12px; font-weight: 400; }
 header label { display: inline-flex; align-items: center; gap: 6px; }
-code { display: block; border-radius: 8px; background: #100d2180; color: #e5d7ff; padding: 10px 12px; overflow-wrap: anywhere; }
+code { display: block; border-radius: 8px; background: var(--settings-control); color: var(--hub-text); padding: 10px 12px; overflow-wrap: anywhere; }
 .status { margin-top: 12px; }
-details { margin-top: 10px; font-size: 13px; color: #c9badc; }
+details { margin-top: 10px; font-size: 13px; color: var(--hub-muted); }
 summary { cursor: pointer; margin-bottom: 6px; }
-.warn { color: #ffcb95; }
+.warn { color: var(--hub-warn); }
 </style>

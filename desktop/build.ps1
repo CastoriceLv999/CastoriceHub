@@ -1,8 +1,15 @@
-param([ValidateSet('Auto','Lite','Full','Both')][string]$Edition = 'Auto')
+param(
+    [ValidateSet('Auto','Lite','Full','Both')][string]$Edition = 'Auto',
+    [switch]$RequireBackground
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $python = Join-Path $root '.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'The .venv folder is missing. Run scripts\setup.ps1 first.' }
+
+$background = Join-Path $root 'castorice_vue\public\media\Castorice.mp4'
+$hasBackground = Test-Path -LiteralPath $background -PathType Leaf
+if ($RequireBackground -and -not $hasBackground) { throw "Required background missing: $background" }
 
 # Build tools log to stderr. Windows PowerShell turns captured stderr into errors, so stderr
 # is shown as plain text and only the exit code decides success.
@@ -21,6 +28,11 @@ try {
     $monty = Join-Path $root '.venv\Scripts\monty.exe'
     if (-not (Test-Path -LiteralPath $monty)) { throw 'Missing Python sandbox. Run scripts\setup.ps1.' }
     $pyInstallerArguments = @('-m', 'PyInstaller', '--clean', '--noconfirm', '--onedir', '--name', 'CastoriceHub', '--distpath', 'desktop-build', '--workpath', 'desktop-build/work', '--paths', 'castorice_backend', '--collect-data', 'jieba', '--recursive-copy-metadata', 'pydantic_ai_slim', '--recursive-copy-metadata', 'mcp', '--collect-data', 'jsonschema_specifications', '--add-data', "$root\castorice_backend\skills;skills", '--add-binary', "$monty;.") + $exclude + @('--exclude-module', 'cv2', '--specpath', 'desktop-build', 'desktop/hub_entry.py')
+    # The optional Windows reader loads this DLL dynamically from its own bin directory.
+    $automationDll = Join-Path $root '.venv\Lib\site-packages\uiautomation\bin\UIAutomationClient_VC140_X64.dll'
+    if (Test-Path -LiteralPath $automationDll -PathType Leaf) {
+        $pyInstallerArguments += @('--add-binary', "$automationDll;uiautomation/bin")
+    }
     $name = 'CastoriceHub'
     # A source edit during an earlier build can leave a stale PYZ newer than
     # the sources. Clean only this build's cache, never the user's global cache.
@@ -44,12 +56,29 @@ try {
         if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination "desktop-build\$name\_internal\$dll" -Force }
     }
     Push-Location castorice_vue
-    try { Invoke-Native 'npm.cmd' @('run', 'build') 'Frontend build failed' } finally { Pop-Location }
+    $previousStandalone = $env:CASTORICE_DESKTOP_BUILD
+    try {
+        $env:CASTORICE_DESKTOP_BUILD = '1'
+        Invoke-Native 'npm.cmd' @('run', 'build') 'Frontend build failed'
+    } finally {
+        $env:CASTORICE_DESKTOP_BUILD = $previousStandalone
+        Pop-Location
+    }
     $web = Join-Path $root "desktop-build\$name\web"
     New-Item -ItemType Directory -Force -Path $web | Out-Null
     foreach ($item in 'assets','index.html','pdfjs') {
         Copy-Item -LiteralPath (Join-Path $root "castorice_vue\dist\$item") -Destination $web -Recurse
     }
-    Invoke-Native $python @('scripts/package_hub.py', '--edition', $Edition) 'Hub packaging failed'
+    # Never copy the complete media directory: it can contain personal files.
+    $packageArgs = @('scripts/package_hub.py', '--edition', $Edition)
+    if ($hasBackground) {
+        $media = Join-Path $web 'media'
+        New-Item -ItemType Directory -Force -Path $media | Out-Null
+        Copy-Item -LiteralPath (Join-Path $root 'castorice_vue\dist\media\Castorice.mp4') -Destination $media
+        $packageArgs += '--require-background'
+    } else {
+        Write-Warning 'Original background unavailable. This build will use the fallback surface.'
+    }
+    Invoke-Native $python $packageArgs 'Hub packaging failed'
     Write-Host 'See desktop-build\releases for the standalone hub ZIP archives.'
 } finally { Pop-Location }

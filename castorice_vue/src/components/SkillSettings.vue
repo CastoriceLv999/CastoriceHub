@@ -1,7 +1,7 @@
 <template>
   <section class="skills-panel">
     <header>
-      <h3>技能库</h3>
+      <h3>可用技能</h3>
       <span v-if="items.length">已启用 {{ enabled }} / {{ items.length }}</span>
     </header>
     <p>根据当前任务和可用工具自动匹配。在 Agent 输入框输入 <code>$</code> 可选定技能。启用技能不会授予工具权限，停用技能也不会关闭工具。</p>
@@ -50,13 +50,13 @@ function toggle(name) {
 <style scoped>
 .skills-panel header, .skill-grid label { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .skills-panel h3 { margin: 0; }
-.skills-panel p { font-size: 13px; line-height: 1.65; margin: 8px 0 12px; color: #dbd4e8; }
-.skills-panel header span, small { color: #bbaed2; font-size: 12px; }
+.skills-panel p { font-size: 13px; line-height: 1.65; margin: 8px 0 12px; color: var(--hub-muted); }
+.skills-panel header span, small { color: var(--hub-muted); font-size: 12px; }
 .skill-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr)); gap: 12px; }
-.skill-grid article { display: flex; flex-direction: column; gap: 4px; border: 1px solid #cdb6ff33; border-radius: 12px; padding: 14px; background: #21163485; }
+.skill-grid article { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--hub-line); border-radius: 12px; padding: 14px; background: var(--settings-subtle); }
 .skill-grid label { cursor: pointer; margin: 0; }
 .skill-grid input { accent-color: #c7a4ff; width: 17px; height: 17px; }
-.skills-panel code { font-size: 12px; color: #d4aeff; overflow-wrap: anywhere; }
+.skills-panel code { font-size: 12px; color: var(--hub-accent); overflow-wrap: anywhere; }
 .skill-grid small { margin-top: auto; line-height: 1.6; }
 .skills-panel .filter { margin: 0 0 16px; width: 100%; }
 .skills-panel .warn, .skills-panel [role=alert] { color: #ffd19a; }

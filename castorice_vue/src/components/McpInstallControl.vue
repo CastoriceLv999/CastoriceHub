@@ -28,9 +28,9 @@ const running = computed(() => props.installing === props.item.id && ['running',
 </script>
 
 <style scoped>
-.install-panel { margin-top: 10px; border-top: 1px solid #d3baff38; padding-top: 10px; }
-.install-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: #c9badc; font-size: 13px; }
-.review { border-radius: 10px; padding: 8px 12px; background: #100d2180; margin-top: 8px; }
-.warn { color: #ffcb95; }
-progress { width: 100%; height: 6px; accent-color: #c9a6ff; }
+.install-panel { margin-top: 10px; border-top: 1px solid var(--hub-line); padding-top: 10px; }
+.install-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--hub-muted); font-size: 13px; }
+.review { border-radius: 10px; padding: 8px 12px; background: var(--settings-control); margin-top: 8px; }
+.warn { color: var(--hub-warn); }
+progress { width: 100%; height: 6px; accent-color: var(--hub-accent); }
 </style>

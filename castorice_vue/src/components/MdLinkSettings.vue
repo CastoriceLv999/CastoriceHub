@@ -5,7 +5,7 @@
       <span v-if="info" class="badge" :class="{ on: info.enabled }">{{ info.enabled ? '已启用' : '未启用' }}</span>
       <button type="button" :disabled="busy" @click="load">刷新</button>
     </div>
-    <p>允许同一台电脑上的 Studio 调用 Agent。使用时请保持 Castorice 运行。两边共用“模型与功能”中已保存的 Agent 模型和费用上限。</p>
+    <p>允许同一台电脑上的 Studio 调用 Agent。使用时请保持 Castorice Hub 运行。两边共用“模型与 API”中已保存的 Agent 模型和费用上限。</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
     <p v-if="notice" role="status" class="notice">{{ notice }}</p>
     <fieldset v-if="info" :disabled="busy">
@@ -21,7 +21,7 @@
         <p v-else-if="info.route.execution?.mode === 'cloud'">纯云端 · 提问和文档摘录发送至 {{ info.route.execution.destination }}，工具结果外发需确认。</p>
         <p v-else-if="info.route.execution?.mode === 'local'">纯端 · 本机推理，已授权的公开搜索与网页读取每次需确认。</p>
         <p v-else-if="info.route.execution">云端＋本地 · {{ info.route.execution.review ? '复核需逐次确认，模型为 ' + info.route.execution.review.model : '未配置云端复核凭据' }}。联网工具可能产生费用。</p>
-        <p v-if="!info.route.configured" class="warning">此模型还没有可用的凭据，请先在“连接与 API”中配置。</p>
+        <p v-if="!info.route.configured" class="warning">此模型还没有可用的凭据，请先在“连接与密钥”中配置。</p>
         <p>Studio 会把提问、所选摘录和历史发给当前模型。云端模型和联网工具可能将内容发送至云端并产生费用。问题、回答、来源标题和操作记录会保存在本机。</p>
         <div class="actions">
           <button type="button" class="primary" @click="save('pair')">{{ info.enabled ? '更换密钥' : '启用并生成密钥' }}</button>
@@ -94,17 +94,20 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, watch, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { settingsRequest } from '../composables/useApplicationSettings.js'
 import { createPairing, mdEndpoint, mdStatus, toggleTool } from '../utils/mdLink.js'
 import { capabilityLabel } from '../utils/agentEvents.js'
 
+const ask = inject('hubConfirm')
+const emit = defineEmits(['dirty'])
 const endpoint = mdEndpoint(location.port)
 const info = ref(null), selected = ref([]), busy = ref(false), error = ref(''), notice = ref('')
 const token = ref(''), reveal = ref(false)
 const local = computed(() => info.value?.route.provider === 'ollama')
 const unavailable = tool => tool.available === false
 const dirty = computed(() => selected.value.slice().sort().join() !== info.value?.tools.slice().sort().join())
+watch(() => !!info.value && dirty.value, value => emit('dirty', value))
 const headers = { 'X-Castorice-Settings': '1', 'Content-Type': 'application/json' }
 
 function forget() {
@@ -128,13 +131,15 @@ async function update(action) {
     busy.value = false
   }
 }
-function load() {
-  if (info.value && dirty.value && !confirm('放弃未保存的工具权限并刷新？')) return
+async function load() {
+  if (info.value && dirty.value && !(await ask({title: '刷新接入状态？', body: '将放弃未保存的工具权限。', ok: '刷新', cancel: '取消', danger: true }))) return
   return update(async () => ({ data: await settingsRequest('/md', { headers, cache: 'no-store' }) }))
 }
-function save(mode) {
+async function save(mode) {
   if (info.value.enabled && mode !== 'tools' &&
-      !confirm('旧密钥将立即失效，正在执行的 Studio 请求会停止。已提交的云端任务可能继续计费。确定继续？')) return
+      !(await ask({ title: '变更 Studio 接入？',
+        body: '旧密钥将立即失效，正在执行的 Studio 请求会停止。已提交的云端任务可能继续计费。确定继续？',
+        ok: '继续', cancel: '取消', danger: true }))) return
   return update(async () => {
     const pair = mode === 'pair' ? await createPairing() : null
     const body = { revision: info.value.revision, enabled: mode !== 'disable',
@@ -157,32 +162,29 @@ onBeforeUnmount(forget)
 </script>
 
 <style scoped>
-.md-panel { --edge:#51405f; overflow-wrap:anywhere; }
+.md-panel { --edge:var(--hub-line); overflow-wrap:anywhere; }
 .heading,.line,.actions {display:flex; gap:10px; align-items:center; flex-wrap:wrap}
-.heading h3 {margin:0; font-size:19px}
+.heading h3 {margin:0; font-size:16px}
 .heading button {margin-left:auto}
-.badge {border-radius:12px; padding:2px 10px; background:#41374e; font-size:12px}
-.badge.on {background:#174c43; color:#beffe3}
-.md-panel p,.actions span {color:#c8bad9; font-size:13px}
-.box {background:#21192f; padding:16px; border:1px solid var(--edge); border-radius:14px}
+.badge {border-radius:12px; padding:2px 10px; background:rgba(190,176,255,.1); font-size:12px}
+.badge.on {background:rgba(120,255,211,.14); color:var(--hub-good)}
+.md-panel p,.actions span {color:var(--hub-muted); font-size:13px}
+.box {background:var(--settings-subtle); padding:16px; border:1px solid var(--edge); border-radius:14px}
 .line {margin-bottom:10px}
-.line>span:first-child {min-width:112px; color:#d1c0e5}
-.line code,.md-panel strong {color:#e9d1ff}
-.md-panel button {border:1px solid #725a84; color:inherit; border-radius:9px; background:#30223f; padding:8px 12px; cursor:pointer}
-.md-panel button:disabled {opacity:.5; cursor:default}
-.md-panel button.primary {background:#704b91}
+.line>span:first-child {min-width:112px; color:var(--hub-muted)}
+.line code,.md-panel strong {color:var(--hub-text)}
 .md-panel .danger,.md-panel .error {color:#ffbeca}
 .md-panel .notice {color:#aee7d5}
 .md-panel .warning {color:#ffdea1}
 .md-panel details,.secret {margin-top:16px; border-top:1px solid var(--edge); padding-top:12px}
-summary {cursor:pointer; color:#dfc7ff}
-.secret input {width:100%; padding:9px; box-sizing:border-box; background:#130f1f; color:inherit; border:1px solid var(--edge); border-radius:8px; margin:8px 0}
+summary {cursor:pointer; color:var(--hub-accent)}
+.secret input {width:100%; padding:9px; box-sizing:border-box; background:var(--settings-control); color:inherit; border:1px solid var(--edge); border-radius:8px; margin:8px 0}
 .md-panel fieldset {margin:0; padding:0; border:0; min-width:0}
 .tools {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr)); gap:8px; margin:12px 0}
-.tools label {display:flex; gap:6px; align-items:center; padding:10px 8px; background:#21192f; border:1px solid var(--edge); border-radius:10px; cursor:pointer}
-.tools label.chosen {border-color:#b68fd9; background:#332343}
-.tools input {accent-color:#bf9aeb}
-.tools small {margin-left:auto; color:#c1acce}
+.tools label {display:flex; gap:6px; align-items:center; margin:0; padding:10px 8px; background:var(--settings-subtle); border:1px solid var(--edge); border-radius:10px; cursor:pointer}
+.tools label.chosen {border-color:var(--hub-edge); background:rgba(150,133,243,.13)}
+.tools input {accent-color:var(--hub-accent)}
+.tools small {margin-left:auto; color:var(--hub-muted)}
 .md-panel h4 {font-size:15px; margin:22px 0 6px}
 table {border-collapse:collapse; width:100%; text-align:left; font-size:13px}
 td,th {padding:7px 4px; border-bottom:1px solid var(--edge)}

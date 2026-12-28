@@ -44,6 +44,9 @@ Import it as `hub "github.com/CastoriceLv999/CastoriceHub/sdk/go"`. Use applicat
 - Refresh `Capabilities` before each turn. `cap.Plan(space, session, prompt, "auto", tools...)` validates the caller's explicit subset against the current grant. An empty list is chat only. Set `turn.Context` for approved excerpts only. Do not attach document context to desktop or standalone code/MCP requests. Persist `turn.ID` before the POST.
 - `client.Start` consumes the original SSE response exactly once. Process text, progress and usage events. Typed fields cover common events. `event.Raw` preserves the full payload. A callback error closes the original stream and can cancel execution. Do not retry a failed POST. Call `Recover` with the original ID. Use `Steer` and `Cancel` for live controls.
 - Use `Decide` only on a valid `approval.required` after explicit user review. For `review_at=hub` keep reading, notify the user and offer to open the clients page. Never call the owner settings endpoints as the plugin.
+- The general Go host API targets local execution. Studio uses its own adapter for
+  [one-turn Markdown proposals](../../docs/product-tools.md#studio-markdown) on a verified ModelBest route.
+  The extension is scoped to Studio's pairing. Keep other clients on their own pairing IDs.
 - For Studio-provided operations, build `Host` with a scope/revision reader and explicit reviewed handlers. Use `Negotiate` and `RunHost` instead of Start. Each handler validates the claimed argument schema and checks the target on the UI thread before executing it. A handler failure is reported as an uncertain outcome and is never automatically replayed.
 - Read `Team` and cache `Avatar` by ID and digest. `Snapshot` restores existing task nodes. `Watch` follows the original request on a separate connection. Apply snapshots by replacement and task updates by node ID. Pass the last applied cursor on reconnect. A terminal snapshot also ends observation.
 

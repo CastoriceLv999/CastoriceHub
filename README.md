@@ -17,7 +17,7 @@ A Windows x64 service for sharing Agent capabilities across desktop applications
 
 Preview builds for Windows x64 are on the [release page](https://github.com/CastoriceLv999/CastoriceHub/releases/tag/hub-preview). Choose the highest version number.
 
-- **Lite** shows initials for team members. **Full** adds seven animated portraits. The features are the same.
+- **Lite** shows initials for team members. **Full** adds seven animated portraits. The features are the same. Both official preview.25 packages include the original video background. See [building from source](docs/standalone-hub.md) for the optional media files.
 - Castorice Studio users can install the Hub from **设置 → Agent 中枢**, which verifies the release signature.
 - To run it separately, extract the entire ZIP and run `.\CastoriceHub.exe open`. The program has no Authenticode signature, so Windows may show a warning.
 

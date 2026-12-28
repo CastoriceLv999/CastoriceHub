@@ -59,6 +59,7 @@ class ToolCatalog(StrictBody):
 
 
 class Offer(StrictBody):
+    studio_markdown: Literal['setting', 'comments'] | None = None
     ai_tools: ToolCatalog | None = None
     setting_once: SettingOnce | None = None
     versions: list[int] = Field(min_length=1, max_length=8)
@@ -76,6 +77,12 @@ class Offer(StrictBody):
 
     @model_validator(mode='after')
     def unique(self):
+        if self.studio_markdown:
+            is_setting = self.studio_markdown == 'setting'
+            if (self.client_id != 'castorice-md' or self.ai_tools or self.player or self.revision
+                    or self.browser != 'none' or is_setting != (self.setting_once is not None)
+                    or self.capabilities != ['app.settings.set' if is_setting else 'app.actions.invoke']):
+                raise ValueError('Studio requires a dedicated single-operation request')
         if self.ai_tools and (self.setting_once or self.player or self.revision or self.browser != 'none'
                               or self.capabilities != ['app.actions.list', 'app.actions.invoke']):
             raise ValueError('mixed dynamic tool scope')
@@ -262,6 +269,8 @@ class Channel:
 
     async def invoke(self, context, capability, args, validator, preview):
         if self.stopped or self.closed or not self.current() or capability not in self.agreement.accepted:
+            raise ToolDeclined()
+        if self.agreement.offer.studio_markdown and self.seen:
             raise ToolDeclined()
         proposal = self.agreement.offer.setting_once
         if proposal is not None and (self.seen or self.agreement.accepted != (capability,)

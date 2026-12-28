@@ -75,7 +75,13 @@ For an automatic wake example, call `scripts/host_client.py --auto --hub <absolu
 The build writes versioned ZIPs under `desktop-build/releases/<version>/`.
 Use `-Edition Lite` for a public checkout. The default `Auto` builds both when
 all portraits are present and otherwise builds Lite. Explicit `Full` and `Both`
-require all seven local originals. Keep the Full package private. Run the smoke
+require all seven local originals. Only distribute media you have permission to share.
+
+The official preview.25 archives include the original background in both editions.
+Source checkouts fall back to a static surface when the video is absent. To build
+with the original, place the authorized file at
+`castorice_vue/public/media/Castorice.mp4` and pass `-RequireBackground` to
+`desktop/build.ps1`. The packager checks the file digest. Run the smoke
 test against the executable inside the extracted folder.
 
 The build uses [PyInstaller](https://github.com/pyinstaller/pyinstaller) in directory mode and generates portable ZIPs. The approval design follows [Pydantic AI's deferred tool approach](https://github.com/pydantic/pydantic-ai/blob/main/docs/deferred-tools.md) with hub-side permission enforcement. The checks use scenario-based verification inspired by [MCP Conformance](https://github.com/modelcontextprotocol/conformance) for Castorice's own protocol.

@@ -36,6 +36,15 @@
 - 只有模型选择的操作及参数与提议一致时才会出现 `approval.required`。用户允许一次后才能收到 `host.call`。沿用单次领取、有效期、当前目标复核与结果回执流程。拒绝、超时、参数不符或绑定失效时不得执行或自动重试。
 - 本轮不会修改配对授权。后续操作必须重新协商，文件、桌面、浏览器和应用动作均不能借用这次确认。
 
+## Studio Markdown
+
+Hub 1.7.0-preview.25 与 Studio 1.0.34-preview.31 支持通过面壁直连提出一项 Markdown 操作。只有已独立配对的 Studio（兼容标识 `castorice-md`）才可以协商。先检查 `host_protocol.studio_markdown == 1`，模型须已通过工具调用验证。混合调度和其他应用不使用此通道。
+
+- 设置使用 `studio_markdown: "setting"`，只协商 `app.settings.set`。通过 `setting_once` 指定唯一的键和值，保留数值 0。允许的键见 [STUDIO_PREFERENCES](../castorice_backend/agent/host_tools.py)。
+- 批注使用 `studio_markdown: "comments"`，只协商已授权的 `app.actions.invoke`。动作名为 `doc_comments`，支持列出、读取、定位、新建、回复、解决和重新打开批注。
+- 两种请求都使用 `revision: 0`、`browser: "none"`，不附带播放器或插件工具目录。发送时指定 `dispatch: "explicit"`，显式传入 `tools: []` 和一条用户消息。禁止附加历史、文档上下文、编程和团队任务。
+- 本轮问题及其中手动粘贴的文字会发往面壁。Studio 在本机核对目标及请求并处理审批，回执不包含正文和已有批注内容。缺少协商能力或请求被拒绝时，不应使用普通云端工具代替执行。
+
 ## Studio 验收
 
 - 把主题背景换成夏天使用 `app.settings.set` 和 `{"key":"lake-season","value":3}`。恢复默认背景使用 `app.settings.reset` 和 `{"key":"ambient-theme"}`。卡片透明度 80% 使用 `{"key":"cards","value":80}`。设置更改以 Studio 确认的回执为准。未收到写入回执时不能报告成功。

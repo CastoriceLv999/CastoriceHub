@@ -1,10 +1,13 @@
 <template>
   <div class="avatar-picker">
-    <img :src="modelValue || fallback" :alt="label" class="avatar-sample" :style="{borderRadius:shape === 'circle' ? '50%' : '14px'}" />
+    <span class="avatar-sample" :style="{borderRadius:shape === 'circle' ? '50%' : '14px'}">
+      <img v-if="sourceUrl" :src="sourceUrl" :alt="label" @error="broken.add(sourceUrl)" />
+      <HubIcon v-else name="user" :size="28" />
+    </span>
     <label>{{ label }}<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="choose" :disabled="busy" /></label>
     <button type="button" :disabled="busy" @click="$emit('update:modelValue', '')">恢复默认</button>
     <div v-if="source && !animated" class="crop-panel">
-      <canvas ref="canvas" width="512" height="512" style="width:180px;height:180px;border:1px solid #806896" />
+      <canvas ref="canvas" width="512" height="512" class="avatar-crop" />
       <label>缩放<input type="range" min="1" max="3" step=".01" v-model.number="zoom" @input="draw" /></label>
       <label>左右<input type="range" min="-128" max="128" v-model.number="offsetX" @input="draw" /></label>
       <label>上下<input type="range" min="-128" max="128" v-model.number="offsetY" @input="draw" /></label>
@@ -14,9 +17,12 @@
   </div>
 </template>
 <script setup>
-import { nextTick, onBeforeUnmount, ref } from 'vue'
+import HubIcon from './HubIcon.vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { settingsRequest } from '../composables/useApplicationSettings.js'
-defineProps({ modelValue: String, fallback: String, label: String, shape: String })
+const props = defineProps({ modelValue: String, fallback: String, label: String, shape: String })
+const broken = ref(new Set())
+const sourceUrl = computed(() => [props.modelValue, props.fallback].find(url => url && !broken.value.has(url)))
 const emit = defineEmits(['update:modelValue', 'busy-change'])
 const source = ref(''), canvas = ref(null), animated = ref(false), zoom = ref(1), offsetX = ref(0), offsetY = ref(0), busy = ref(false), error = ref('')
 let image
@@ -41,5 +47,28 @@ function draw() { if (!canvas.value || !image) return; const ctx = canvas.value.
 function uploadCrop() { canvas.value.toBlob(blob => { if (blob) upload(new File([blob], 'avatar.png', {type:'image/png'})) }, 'image/png') }
 </script>
 <style scoped>
-.avatar-picker{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}.avatar-sample{width:64px;height:64px;object-fit:cover}.crop-panel{width:100%;display:grid;gap:8px}.avatar-picker p{color:#ffb6bd}
+.avatar-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 14px 0;
+  padding: 12px 15px;
+  border: 1px solid var(--hub-line);
+  border-radius: 14px;
+  background: var(--settings-subtle);
+}
+.avatar-picker label { flex: 1 1 200px; margin: 0; min-width: 0; }
+.avatar-sample {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  background: var(--hub-hover);
+  border: 1px solid var(--hub-edge);
+  overflow: hidden;
+}
+.avatar-sample img { width: 100%; height: 100%; object-fit: cover; }
+.crop-panel { width:100%; display:grid; gap:8px; }
+.avatar-crop { width: min(180px, 100%); aspect-ratio: 1; border: 1px solid var(--hub-edge); border-radius: 12px; }
 </style>

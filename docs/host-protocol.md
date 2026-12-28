@@ -28,7 +28,9 @@ need adapters.
   in negotiation. Manual-key users manage grants in **Studio 接入**. Programs
   holding the same manual key still share that pairing. Changing permissions
   cancels only active requests using the affected pairing.
-- Use a local Ollama Agent. Fully offline mode permits only document operations.
+- Use a local Ollama Agent for general host operations. Fully offline mode permits only document operations.
+  A paired Studio client can negotiate a [single Markdown operation](product-tools.md#studio-markdown)
+  when the verified ModelBest route advertises `host_protocol.studio_markdown`.
   A host-enabled request stays with one controller. Team workers and Chat
   Completions cannot invoke host operations.
 - Send `Authorization: Bearer <pairing-key>` on every request. Use JSON bodies

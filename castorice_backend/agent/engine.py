@@ -739,7 +739,11 @@ class Turn:
                     if receipt:
                         yield ev.TextDelta(text=receipt.summary)
                     else:
-                        yield ev.TextDelta(text='未收到应用的设置更改回执，无法确认已更改。'
+                        if 'host_app_actions_invoke' in writes:
+                            yield ev.TextDelta(text='未收到文档批注回执，操作尚未确认。' if self._lang == 'zh-CN'
+                                               else 'The document comment operation was not confirmed.')
+                        else:
+                            yield ev.TextDelta(text='未收到应用的设置更改回执，无法确认已更改。'
                                            if self._lang == 'zh-CN' else 'No setting change was confirmed by the app.')
                 if auto_host and not self._cancel_requested:
                     self._run = None
@@ -1913,6 +1917,10 @@ class Turn:
                         or rendered.failed and self.coding.attempts > self.coding.request.max_repairs):
                     # No follow-up inference is required. The actual receipt stays with the client.
                     return 'Execution finished. The user received the local result.'
+                if self._cloud_results and isinstance(spec, ClientTool) and spec.final_receipt:
+                    # The turn terminates with its local receipt. Never export it
+                    # or send another inference request with the host's result.
+                    return 'Local approval handled. No further action.'
                 if self._cloud_results and not isinstance(ctx, _DirectCall):
                     # Return the very same serialized value the owner saw. Never truncate an export preview.
                     try:

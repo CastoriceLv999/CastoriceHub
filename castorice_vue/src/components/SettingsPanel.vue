@@ -17,7 +17,7 @@
         <p class="settings-hint">{{ t('imageHint') }}</p>
       </div>
       <div v-if="showStudioParams" class="settings-group">
-        <label>{{ t('studioMode') }}<select :value="studioMode" @change="updateStudioMode" :aria-label="t('studioMode')"><option value="image">🖼️ {{ t('modeImage') }}</option><option value="video">🎬 {{ t('modeVideo') }}</option></select></label>
+        <label>{{ t('studioMode') }}<select :value="studioMode" @change="updateStudioMode" :aria-label="t('studioMode')"><option value="image">{{ t('modeImage') }}</option><option value="video">{{ t('modeVideo') }}</option></select></label>
         <template v-if="studioMode === 'image'">
           <label>{{ t('sizeLabel') }}<select :value="studioSize" @change="updateStudioSize" :aria-label="t('sizeLabel')"><option v-for="size in IMAGE_SIZES" :key="size" :value="size">{{ size.replace('*', '×') }}</option></select></label>
           <label>{{ t('countLabel') }}<select :value="studioCount" @change="updateStudioCount" :aria-label="t('countLabel')"><option v-for="count in 6" :key="count" :value="count">{{ count }} {{ t('countUnit') }}</option></select></label>
@@ -134,7 +134,7 @@ const i18n = {
     complete: '⏳ 完整回复',
     thinking: '🧠 深度思考',
     thinkingOff: '🧠 关闭思考',
-    imageMode: '🖼️ 图片识别模式',
+    imageMode: '图片识别模式',
     modeAuto: '🔍 自动判断',
     modeOcr: '📄 文字提取（OCR）',
     modeVision: '👁️ 视觉理解（默认）',
@@ -200,7 +200,7 @@ const i18n = {
     complete: '⏳ Complete',
     thinking: '🧠 Deep Think',
     thinkingOff: '🧠 Off',
-    imageMode: '🖼️ Image Mode',
+    imageMode: 'Image Mode',
     modeAuto: '🔍 Auto',
     modeOcr: '📄 Text OCR',
     modeVision: '👁️ Vision',
@@ -297,12 +297,12 @@ const updateAgentTool = (e) => { emit('update:agentTool', e.target.value) }
 </script>
 <style scoped>
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }fieldset:disabled { opacity: .6; }
-.settings-group { margin-top: 20px; }.settings-panel output { float: right; font-size: 12px; color: #cbb9e7; }
-.settings-hint { color: #b0a8c1; font-size: 11px; line-height: 1.6; margin: 8px 0; }
+.settings-group { margin-top: 20px; }.settings-panel output { float: right; font-size: 13px; color: var(--hub-muted); }
+.settings-hint { color: var(--hub-muted); font-size: 13px; line-height: 1.6; margin: 8px 0; }
 .settings-panel details { margin-top: 16px; border-top: 1px solid #ffffff18; padding-top: 10px; }
-.settings-panel summary { cursor: pointer; font-size: 13px; color: #d0c0eb; }
-.settings-panel .check-label { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.settings-panel textarea { width: 100%; resize: vertical; min-height: 64px; border: 1px solid #ffffff30; background: #15112688; color: white; border-radius: 7px; padding: 8px; font: inherit; font-size: 12px; }
-.reset-parameters { width: 100%; padding: 8px; border: 1px solid #c3a6ed40; border-radius: 7px; background: #bda2e80b; color: #d5c5eb; cursor: pointer; font-size: 12px; }
-.settings-error { font-size: 11px; color: #ffd0b2; line-height: 1.6; }
+.settings-panel summary { cursor: pointer; font-size: 13px; color: var(--hub-accent); }
+.settings-panel .check-label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.settings-panel textarea { width: 100%; resize: vertical; min-height: 64px; border: 1px solid #ffffff30; background: var(--settings-control); color: white; border-radius: 7px; padding: 8px; font: inherit; font-size: 13px; }
+.reset-parameters { width: 100%; padding: 8px; border: 1px solid #c3a6ed40; border-radius: 7px; background: #bda2e80b; color: #d5c5eb; cursor: pointer; font-size: 13px; }
+.settings-error { font-size: 13px; color: #ffd0b2; line-height: 1.6; }
 </style>
